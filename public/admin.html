@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filtrastic — Panel de Operaciones</title>
+<link rel="stylesheet" href="/styles.css">
+<style>
+  #admin-app { max-width: 720px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .ot-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--gris-borde); }
+  .ot-row .info .num { font-weight: 700; }
+  .ot-row .info .meta { font-size: 12px; color: var(--texto-suave); }
+  .tag-estado { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 20px; background: #e3f2fd; color: var(--azul); }
+</style>
+</head>
+<body>
+<div id="admin-app">
+
+  <!-- LOGIN -->
+  <section id="admin-login" class="pantalla activa">
+    <div class="topbar"><h1>Filtrastic · Operaciones</h1></div>
+    <div class="contenido">
+      <div class="card" style="margin-top:40px;">
+        <div id="admin-login-error" class="error-msg oculto"></div>
+        <label>Usuario</label>
+        <input id="admin-usuario" type="text" placeholder="ej. supervisor">
+        <label>Contraseña</label>
+        <input id="admin-password" type="password" placeholder="••••••">
+        <button class="btn" id="btn-admin-login">Ingresar</button>
+      </div>
+      <p style="text-align:center;color:var(--texto-suave);font-size:12px;">Solo cuentas de Gerencia, Jefatura de Operaciones o Supervisión. Usuario demo: <b>supervisor</b> / <b>supervisor</b></p>
+    </div>
+  </section>
+
+  <!-- PANEL -->
+  <section id="admin-panel" class="pantalla">
+    <div class="topbar">
+      <h1 id="admin-saludo">Operaciones</h1>
+      <button class="volver" id="btn-admin-logout" title="Cerrar sesión">⎋</button>
+    </div>
+    <div class="contenido">
+
+      <div class="card">
+        <div class="seccion-titulo" style="margin-top:0;">Nueva orden de trabajo</div>
+        <div id="admin-crear-error" class="error-msg oculto"></div>
+
+        <label>Título del servicio</label>
+        <input id="f-titulo" type="text" placeholder="ej. Instalación sistema RO 3 etapas">
+
+        <div class="grid-2">
+          <div>
+            <label>Tipo de servicio</label>
+            <select id="f-tipo-servicio">
+              <option>Instalación</option>
+              <option>Mantenimiento</option>
+            </select>
+          </div>
+          <div>
+            <label>Sector</label>
+            <select id="f-sector">
+              <option>HOGAR</option>
+              <option>COMERCIO</option>
+              <option>EMPRESA</option>
+            </select>
+          </div>
+        </div>
+
+        <label>Cliente</label>
+        <input id="f-cliente-nombre" type="text" placeholder="Nombre del cliente">
+
+        <div class="grid-2">
+          <div>
+            <label>Contacto</label>
+            <input id="f-cliente-contacto" type="text" placeholder="Nombre de contacto">
+          </div>
+          <div>
+            <label>Teléfono</label>
+            <input id="f-cliente-telefono" type="text" placeholder="0000-0000">
+          </div>
+        </div>
+
+        <label>Dirección</label>
+        <input id="f-direccion" type="text" placeholder="Dirección completa">
+
+        <div class="grid-2">
+          <div>
+            <label>Programada para</label>
+            <input id="f-programado" type="datetime-local">
+          </div>
+          <div>
+            <label>Prioridad</label>
+            <select id="f-prioridad">
+              <option value="MEDIA">MEDIA</option>
+              <option value="ALTA">ALTA</option>
+              <option value="URGENTE">URGENTE</option>
+            </select>
+          </div>
+        </div>
+
+        <label>Asignar a técnico</label>
+        <select id="f-tecnico"></select>
+
+        <label>Sistema / equipo</label>
+        <input id="f-sistema" type="text" placeholder="ej. RO 100 GPD">
+
+        <label>Descripción / notas</label>
+        <textarea id="f-descripcion" rows="3" placeholder="Detalles del trabajo a realizar"></textarea>
+
+        <button class="btn" id="btn-crear-ot" style="margin-top:6px;">Crear y asignar orden</button>
+      </div>
+
+      <div class="seccion-titulo">Órdenes recientes</div>
+      <div id="lista-ot-admin"></div>
+
+    </div>
+  </section>
+
+</div>
+<script src="/admin.js"></script>
+</body>
+</html>

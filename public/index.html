@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Filtrastic — App Técnico</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1565c0">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ===================== LOGIN ===================== -->
+  <section id="pantalla-login" class="pantalla activa">
+    <div class="topbar"><h1>Filtrastic · Técnico</h1></div>
+    <div class="contenido">
+      <div class="card" style="margin-top:40px;">
+        <div id="login-error" class="error-msg oculto"></div>
+        <label for="login-usuario">Usuario</label>
+        <input id="login-usuario" type="text" autocomplete="username" placeholder="ej. demo">
+        <label for="login-password">Contraseña</label>
+        <input id="login-password" type="password" autocomplete="current-password" placeholder="••••••">
+        <button class="btn" id="btn-login">Ingresar</button>
+      </div>
+      <p style="text-align:center;color:var(--texto-suave);font-size:12px;">Usuario demo: <b>demo</b> / <b>demo</b></p>
+    </div>
+  </section>
+
+  <!-- ===================== DASHBOARD ===================== -->
+  <section id="pantalla-dashboard" class="pantalla">
+    <div class="topbar">
+      <h1>Mis órdenes de hoy</h1>
+      <span id="estado-sync-badge" class="estado-sync"><span class="punto"></span><span id="estado-sync-texto">sincronizado</span></span>
+    </div>
+    <div class="contenido">
+      <div id="lista-ordenes"></div>
+      <button class="btn secundario" id="btn-cerrar-sesion" style="margin-top:8px;">Cerrar sesión</button>
+    </div>
+  </section>
+
+  <!-- ===================== DETALLE OT ===================== -->
+  <section id="pantalla-detalle" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-dashboard">‹</button>
+      <h1 id="detalle-titulo">Orden</h1>
+    </div>
+    <div class="contenido" id="detalle-contenido"></div>
+  </section>
+
+  <!-- ===================== CHECKLIST ===================== -->
+  <section id="pantalla-checklist" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-detalle">‹</button>
+      <h1>Checklist técnico</h1>
+    </div>
+    <div class="contenido" id="checklist-contenido"></div>
+    <div class="contenido" style="padding-top:0;">
+      <button class="btn" id="btn-guardar-checklist">Guardar y continuar</button>
+    </div>
+  </section>
+
+  <!-- ===================== EVIDENCIA FOTOGRAFICA ===================== -->
+  <section id="pantalla-evidencia" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-detalle">‹</button>
+      <h1>Evidencia fotográfica</h1>
+    </div>
+    <div class="contenido" id="evidencia-contenido"></div>
+  </section>
+
+  <!-- ===================== CALIDAD DE AGUA ===================== -->
+  <section id="pantalla-calidad" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-detalle">‹</button>
+      <h1>Calidad de agua</h1>
+    </div>
+    <div class="contenido" id="calidad-contenido"></div>
+  </section>
+
+  <!-- ===================== MINI INVENTARIO ===================== -->
+  <section id="pantalla-inventario" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-detalle">‹</button>
+      <h1>Materiales usados</h1>
+    </div>
+    <div class="contenido" id="inventario-contenido"></div>
+  </section>
+
+  <!-- ===================== FINALIZACION / FIRMA ===================== -->
+  <section id="pantalla-firma" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-detalle">‹</button>
+      <h1>Finalización</h1>
+    </div>
+    <div class="contenido">
+      <div class="card">
+        <p style="font-size:14px;color:var(--texto-suave);">Pide al cliente que firme para confirmar la finalización del servicio.</p>
+        <canvas id="lienzo-firma"></canvas>
+        <button class="btn secundario" id="btn-limpiar-firma" style="margin-top:10px;">Limpiar firma</button>
+      </div>
+      <div id="firma-error" class="error-msg oculto"></div>
+      <button class="btn exito" id="btn-confirmar-firma">Confirmar y cerrar orden</button>
+    </div>
+  </section>
+
+  <!-- ===================== EXITO ===================== -->
+  <section id="pantalla-exito" class="pantalla">
+    <div class="contenido">
+      <div class="exito-icono">✅</div>
+      <div class="exito-msg">Orden completada</div>
+      <div class="exito-sub" id="exito-sub-texto">El servicio se registró correctamente.</div>
+      <button class="btn" id="btn-exito-volver">Volver a mis órdenes</button>
+    </div>
+  </section>
+
+  <!-- ===================== TIMELINE ===================== -->
+  <section id="pantalla-timeline" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-detalle">‹</button>
+      <h1>Línea de tiempo</h1>
+    </div>
+    <div class="contenido" id="timeline-contenido"></div>
+  </section>
+
+</div>
+
+<script src="/app.js"></script>
+<script src="/sync-engine.js"></script>
+</body>
+</html>
