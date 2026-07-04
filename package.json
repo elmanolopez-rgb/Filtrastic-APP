@@ -1,0 +1,25 @@
+{
+  "name": "filtrastic-app-tecnico",
+  "version": "1.0.0",
+  "description": "PWA offline-first para técnicos de Filtrastic - gestión de órdenes de trabajo, checklist, evidencia fotográfica, mediciones de calidad de agua, inventario y firma digital.",
+  "main": "server/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "migrate": "node scripts/migrate.js",
+    "generate-vapid": "node scripts/generate-vapid.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "pg": "^8.12.0",
+    "dotenv": "^16.4.5",
+    "multer": "^1.4.5-lts.1",
+    "cors": "^2.8.5",
+    "morgan": "^1.10.0",
+    "web-push": "^3.6.7"
+  }
+}
