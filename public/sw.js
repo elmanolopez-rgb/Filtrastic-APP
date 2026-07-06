@@ -2,13 +2,15 @@
 // Los datos (órdenes, checklist, fotos, etc.) los maneja IndexedDB desde app.js;
 // este service worker solo garantiza que la interfaz misma cargue offline.
 
-const CACHE_NAME = 'filtrastic-shell-v1';
+const CACHE_NAME = 'app-shell-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
   '/sync-engine.js',
+  '/branding.js',
+  '/push-client.js',
   '/manifest.json'
 ];
 
@@ -49,28 +51,33 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// Notificaciones push: llegan aunque la pestaña de la app esté cerrada,
-// mientras el navegador siga con la suscripción activa (sesión iniciada
-// en ese dispositivo). No requiere ningún servicio de pago de terceros.
+// ---------------------------------------------------------------------
+// Notificaciones push: llegan aquí aunque la app esté cerrada (mientras
+// el navegador siga con la sesión/permiso concedidos). Esto es lo que
+// permite avisar de una orden nueva, o de un cierre/pendiente, en el
+// momento, sin que el técnico o el supervisor tengan la app abierta.
+// ---------------------------------------------------------------------
 self.addEventListener('push', (event) => {
-  let datos = { titulo: 'Actualización', mensaje: 'Tienes una notificación nueva.' };
-  try { datos = event.data.json(); } catch { /* usa el valor por defecto */ }
-  event.waitUntil(
-    self.registration.showNotification(datos.titulo || 'Actualización', {
-      body: datos.mensaje,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      data: { ot_id: datos.ot_id || null }
-    })
-  );
+  let datos = {};
+  try { datos = event.data ? event.data.json() : {}; } catch { datos = {}; }
+  const titulo = datos.titulo || 'Nueva notificación';
+  const opciones = {
+    body: datos.cuerpo || '',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    data: { url: datos.url || '/' }
+  };
+  event.waitUntil(self.registration.showNotification(titulo, opciones));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil(
-    clients.matchAll({ type: 'window' }).then((lista) => {
-      if (lista.length > 0) return lista[0].focus();
-      return clients.openWindow('/');
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((lista) => {
+      const abierta = lista.find((c) => c.url.includes(url));
+      if (abierta) return abierta.focus();
+      return self.clients.openWindow(url);
     })
   );
 });

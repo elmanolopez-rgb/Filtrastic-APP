@@ -1,8 +1,8 @@
-// Genera un par de llaves VAPID para notificaciones push (una sola vez).
-// Uso: node scripts/generate-vapid.js
-// Copia el resultado a las variables de entorno VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY.
+// Genera un par de llaves VAPID nuevo. Se corre UNA sola vez (no en cada
+// deploy): copia el resultado a tu .env local y/o a los Secrets de Render.
 const webpush = require('web-push');
 const keys = webpush.generateVAPIDKeys();
-console.log('Agrega estas variables de entorno en Render (o tu .env):\n');
-console.log('VAPID_PUBLIC_KEY=' + keys.publicKey);
-console.log('VAPID_PRIVATE_KEY=' + keys.privateKey);
+console.log('Agrega esto a tu .env (o a Secrets de Render/Replit):\n');
+console.log(`VAPID_PUBLIC_KEY=${keys.publicKey}`);
+console.log(`VAPID_PRIVATE_KEY=${keys.privateKey}`);
+console.log(`VAPID_SUBJECT=mailto:tu-correo@filtrastic.com`);

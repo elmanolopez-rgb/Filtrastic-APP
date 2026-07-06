@@ -8,21 +8,22 @@
 <style>
   #admin-app { max-width: 760px; }
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-  .ot-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--gris-borde); cursor: pointer; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
+  .ot-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--gris-borde); gap: 10px; }
   .ot-row .info .num { font-weight: 700; }
   .ot-row .info .meta { font-size: 12px; color: var(--texto-suave); }
   .tag-estado { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 20px; background: #e3f2fd; color: var(--azul); white-space: nowrap; }
-  .tag-estado.PENDIENTE { background: #fff4e5; color: var(--naranja); }
-  .tag-estado.COMPLETADA { background: #e8f5e9; color: var(--verde); }
-  .tabs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 14px; }
-  .tabs button { flex-shrink: 0; padding: 8px 14px; border-radius: 20px; border: 1.5px solid var(--gris-borde); background: var(--blanco); font-weight: 600; font-size: 13px; cursor: pointer; }
-  .tabs button.activo { background: var(--azul); color: var(--blanco); border-color: var(--azul); }
-  .subpantalla { display: none; }
-  .subpantalla.activa { display: block; }
-  .fila-inv { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--gris-borde); }
-  .fila-inv .nombre { flex: 1; font-size: 13px; }
-  .fila-inv input { width: 70px; margin: 0; padding: 8px; }
-  .notif-item { padding: 10px; border-radius: 8px; background: #f4f6f8; margin-bottom: 8px; font-size: 13px; }
+  .tag-estado.PENDIENTE { background: #fef3c7; color: #b45309; }
+  .tag-estado.COMPLETADA { background: #dcfce7; color: #15803d; }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px 0; }
+  .tabs button { flex: none; border: none; background: none; padding: 8px 12px; font-weight: 600; color: var(--texto-suave); border-bottom: 2px solid transparent; }
+  .tabs button.activa { color: var(--azul); border-color: var(--azul); }
+  .tab-panel { display: none; }
+  .tab-panel.activa { display: block; }
+  .notif-item { padding: 8px 0; border-bottom: 1px solid var(--gris-borde); font-size: 13px; }
+  .notif-item.no-leida { font-weight: 700; }
+  .campanita { position: relative; background: none; border: none; font-size: 20px; }
+  .campanita .conteo { position: absolute; top: -4px; right: -6px; background: #dc2626; color: #fff; font-size: 10px; border-radius: 10px; padding: 1px 5px; }
 </style>
 </head>
 <body>
@@ -30,17 +31,17 @@
 
   <!-- LOGIN -->
   <section id="admin-login" class="pantalla activa">
-    <div class="topbar"><h1 id="admin-titulo-login">Panel de Operaciones</h1></div>
+    <div class="topbar"><h1 data-brand data-brand-sufijo="Operaciones">Operaciones</h1></div>
     <div class="contenido">
       <div class="card" style="margin-top:40px;">
         <div id="admin-login-error" class="error-msg oculto"></div>
         <label>Usuario o correo</label>
-        <input id="admin-usuario" type="text" placeholder="ej. admin">
+        <input id="admin-usuario" type="text" placeholder="usuario o correo">
         <label>Contraseña</label>
         <input id="admin-password" type="password" placeholder="••••••">
         <button class="btn" id="btn-admin-login">Ingresar</button>
       </div>
-      <p style="text-align:center;color:var(--texto-suave);font-size:12px;">Cuenta inicial: <b>admin</b> / <b>Admin2026Seguro</b> (cámbiala luego de tu primer ingreso)</p>
+      <p style="text-align:center;color:var(--texto-suave);font-size:12px;">Solo cuentas de Gerencia, Jefatura de Operaciones o Supervisión.</p>
     </div>
   </section>
 
@@ -48,20 +49,48 @@
   <section id="admin-panel" class="pantalla">
     <div class="topbar">
       <h1 id="admin-saludo">Operaciones</h1>
-      <button class="volver" id="btn-admin-logout" title="Cerrar sesión">⎋</button>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <button class="campanita" id="btn-notificaciones">🔔<span id="notif-conteo" class="conteo oculto">0</span></button>
+        <button class="volver" id="btn-admin-logout" title="Cerrar sesión">⎋</button>
+      </div>
     </div>
+
+    <div class="tabs">
+      <button class="tab-btn activa" data-tab="tab-ordenes">Órdenes</button>
+      <button class="tab-btn" data-tab="tab-nueva">Nueva orden</button>
+      <button class="tab-btn" data-tab="tab-tecnicos">Técnicos</button>
+      <button class="tab-btn" data-tab="tab-admins">Administradores</button>
+      <button class="tab-btn" data-tab="tab-notif">Notificaciones</button>
+    </div>
+
     <div class="contenido">
 
-      <div class="tabs">
-        <button data-tab="tab-ordenes" class="activo">Órdenes</button>
-        <button data-tab="tab-tecnicos">Técnicos</button>
-        <button data-tab="tab-inventario">Catálogo</button>
-        <button data-tab="tab-admins" id="tab-btn-admins">Administradores</button>
-        <button data-tab="tab-notif">Notificaciones</button>
+      <!-- ÓRDENES -->
+      <div id="tab-ordenes" class="tab-panel activa">
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div>
+            <label>Filtrar por técnico</label>
+            <select id="f-filtro-tecnico"><option value="">Todos</option></select>
+          </div>
+          <div>
+            <label>Filtrar por estado</label>
+            <select id="f-filtro-estado">
+              <option value="">Todos</option>
+              <option value="ASIGNADA">Asignada</option>
+              <option value="EN_CAMINO">En camino</option>
+              <option value="EN_SITIO">En sitio</option>
+              <option value="EN_EJECUCION">En ejecución</option>
+              <option value="PENDIENTE_CIERRE">Pendiente cierre</option>
+              <option value="PENDIENTE">Pendiente (excepción)</option>
+              <option value="COMPLETADA">Completada</option>
+            </select>
+          </div>
+        </div>
+        <div id="lista-ot-admin"></div>
       </div>
 
-      <!-- TAB: ÓRDENES -->
-      <div id="tab-ordenes" class="subpantalla activa">
+      <!-- NUEVA ORDEN -->
+      <div id="tab-nueva" class="tab-panel">
         <div class="card">
           <div class="seccion-titulo" style="margin-top:0;">Nueva orden de trabajo</div>
           <div id="admin-crear-error" class="error-msg oculto"></div>
@@ -70,11 +99,20 @@
           <input id="f-titulo" type="text" placeholder="ej. Instalación sistema RO 3 etapas">
 
           <div class="grid-2">
-            <div><label>Tipo de servicio</label>
-              <select id="f-tipo-servicio"><option>Instalación</option><option>Mantenimiento</option></select>
+            <div>
+              <label>Tipo de servicio</label>
+              <select id="f-tipo-servicio">
+                <option>Instalación</option>
+                <option>Mantenimiento</option>
+              </select>
             </div>
-            <div><label>Sector</label>
-              <select id="f-sector"><option>HOGAR</option><option>COMERCIO</option><option>EMPRESA</option></select>
+            <div>
+              <label>Sector</label>
+              <select id="f-sector">
+                <option>HOGAR</option>
+                <option>COMERCIO</option>
+                <option>EMPRESA</option>
+              </select>
             </div>
           </div>
 
@@ -82,17 +120,31 @@
           <input id="f-cliente-nombre" type="text" placeholder="Nombre del cliente">
 
           <div class="grid-2">
-            <div><label>Contacto</label><input id="f-cliente-contacto" type="text" placeholder="Nombre de contacto"></div>
-            <div><label>Teléfono</label><input id="f-cliente-telefono" type="text" placeholder="0000-0000"></div>
+            <div>
+              <label>Contacto</label>
+              <input id="f-cliente-contacto" type="text" placeholder="Nombre de contacto">
+            </div>
+            <div>
+              <label>Teléfono (para SMS de en camino / llegada)</label>
+              <input id="f-cliente-telefono" type="text" placeholder="0000-0000">
+            </div>
           </div>
 
           <label>Dirección</label>
           <input id="f-direccion" type="text" placeholder="Dirección completa">
 
           <div class="grid-2">
-            <div><label>Programada para</label><input id="f-programado" type="datetime-local"></div>
-            <div><label>Prioridad</label>
-              <select id="f-prioridad"><option value="MEDIA">MEDIA</option><option value="ALTA">ALTA</option><option value="URGENTE">URGENTE</option></select>
+            <div>
+              <label>Programada para</label>
+              <input id="f-programado" type="datetime-local">
+            </div>
+            <div>
+              <label>Prioridad</label>
+              <select id="f-prioridad">
+                <option value="MEDIA">MEDIA</option>
+                <option value="ALTA">ALTA</option>
+                <option value="URGENTE">URGENTE</option>
+              </select>
             </div>
           </div>
 
@@ -107,125 +159,116 @@
 
           <button class="btn" id="btn-crear-ot" style="margin-top:6px;">Crear y asignar orden</button>
         </div>
-
-        <div class="seccion-titulo">Órdenes recientes</div>
-        <label>Filtrar por técnico</label>
-        <select id="f-filtro-tecnico"><option value="">Todos los técnicos</option></select>
-        <div id="lista-ot-admin"></div>
       </div>
 
-      <!-- TAB: DETALLE DE ORDEN -->
-      <div id="tab-detalle-ot" class="subpantalla">
-        <button class="btn secundario" id="btn-volver-ordenes" style="margin-bottom:12px;">‹ Volver a órdenes</button>
-        <div id="detalle-ot-admin-contenido"></div>
-      </div>
-
-      <!-- TAB: TÉCNICOS -->
-      <div id="tab-tecnicos" class="subpantalla">
+      <!-- TÉCNICOS -->
+      <div id="tab-tecnicos" class="tab-panel">
         <div class="card">
-          <div class="seccion-titulo" style="margin-top:0;">Registrar técnico</div>
+          <div class="seccion-titulo" style="margin-top:0;">Dar de alta un técnico</div>
           <div id="tecnico-crear-error" class="error-msg oculto"></div>
-          <label>Nombre completo</label>
-          <input id="t-nombre" type="text">
           <div class="grid-2">
-            <div><label>Usuario (login)</label><input id="t-usuario" type="text"></div>
-            <div><label>Contraseña</label><input id="t-password" type="text"></div>
-          </div>
-          <div class="grid-2">
+            <div><label>Nombre completo</label><input id="t-nombre" type="text"></div>
             <div><label>Teléfono</label><input id="t-telefono" type="text"></div>
-            <div><label>Correo</label><input id="t-correo" type="email"></div>
           </div>
           <div class="grid-2">
+            <div><label>Usuario (para iniciar sesión)</label><input id="t-usuario" type="text"></div>
+            <div><label>Contraseña</label><input id="t-password" type="text" placeholder="Se la compartes al técnico"></div>
+          </div>
+          <div class="grid-3">
             <div><label>N.º de certificado</label><input id="t-certificado" type="text"></div>
-            <div><label>Nivel</label>
-              <select id="t-nivel"><option value="">Sin definir</option><option value="JUNIOR">Junior</option><option value="SENIOR">Senior</option><option value="MASTER">Master</option></select>
+            <div>
+              <label>Nivel</label>
+              <select id="t-nivel">
+                <option value="">— Seleccionar —</option>
+                <option value="JUNIOR">Junior</option>
+                <option value="SENIOR">Senior</option>
+                <option value="MASTER">Master</option>
+              </select>
+            </div>
+            <div>
+              <label>Tipo</label>
+              <select id="t-tipo">
+                <option value="interno">Interno</option>
+                <option value="tercerizado">Tercerizado</option>
+              </select>
             </div>
           </div>
-          <label>Relación laboral</label>
-          <select id="t-tipo">
-            <option value="interno">Interno</option>
-            <option value="tercerizado">Tercerizado (trabaja para otra empresa)</option>
-          </select>
-          <div id="wrap-empresa" class="oculto">
-            <label>Nombre de la empresa</label>
-            <input id="t-empresa" type="text" placeholder="Empresa para la que trabaja el técnico tercerizado">
+          <div id="t-empresa-wrap" class="oculto">
+            <label>Empresa para la que trabaja (tercerizado)</label>
+            <input id="t-empresa" type="text" placeholder="Nombre de la empresa subcontratista">
           </div>
-          <button class="btn" id="btn-crear-tecnico" style="margin-top:6px;">Registrar técnico</button>
+          <button class="btn" id="btn-crear-tecnico" style="margin-top:6px;">Crear técnico</button>
         </div>
 
         <div class="seccion-titulo">Técnicos registrados</div>
         <div id="lista-tecnicos-admin"></div>
-
-        <div class="card oculto" id="card-mini-inventario">
-          <div class="seccion-titulo" style="margin-top:0;" id="mini-inv-titulo">Mini-inventario</div>
-          <div id="mini-inventario-lista"></div>
-          <button class="btn secundario" id="btn-guardar-mini-inv" style="margin-top:10px;">Guardar cambios</button>
-        </div>
       </div>
 
-      <!-- TAB: CATÁLOGO / INVENTARIO -->
-      <div id="tab-inventario" class="subpantalla">
+      <!-- ADMINISTRADORES -->
+      <div id="tab-admins" class="tab-panel">
         <div class="card">
-          <div class="seccion-titulo" style="margin-top:0;">Agregar material o accesorio al catálogo</div>
-          <div id="inv-crear-error" class="error-msg oculto"></div>
+          <div class="seccion-titulo" style="margin-top:0;">Agregar administrador</div>
+          <div id="admin-crear-admin-error" class="error-msg oculto"></div>
           <div class="grid-2">
-            <div><label>Código SKU</label><input id="i-codigo" type="text" placeholder="ej. FIL-CAR-0099"></div>
-            <div><label>Unidad</label><input id="i-unidad" type="text" placeholder="PZA, ML, RLL..."></div>
-          </div>
-          <label>Nombre</label>
-          <input id="i-nombre" type="text">
-          <div class="grid-2">
-            <div><label>Categoría</label><input id="i-categoria" type="text" placeholder="ej. Filtración"></div>
-            <div><label>Subcategoría</label><input id="i-subcategoria" type="text" placeholder="opcional"></div>
-          </div>
-          <div class="grid-2">
-            <div><label>Stock inicial</label><input id="i-stock" type="number" value="0"></div>
-            <div><label>Stock mínimo</label><input id="i-stock-min" type="number" value="0"></div>
-          </div>
-          <button class="btn" id="btn-crear-item" style="margin-top:6px;">Agregar al catálogo</button>
-        </div>
-        <div class="seccion-titulo">Catálogo actual</div>
-        <div id="lista-catalogo"></div>
-      </div>
-
-      <!-- TAB: ADMINISTRADORES (solo visible para rol ADMIN) -->
-      <div id="tab-admins" class="subpantalla">
-        <div class="card">
-          <div class="seccion-titulo" style="margin-top:0;">Crear administrador / supervisor</div>
-          <div id="admin-crear-cuenta-error" class="error-msg oculto"></div>
-          <label>Nombre completo</label>
-          <input id="a-nombre" type="text">
-          <div class="grid-2">
-            <div><label>Usuario</label><input id="a-usuario" type="text"></div>
+            <div><label>Nombre completo</label><input id="a-nombre" type="text"></div>
             <div><label>Correo</label><input id="a-correo" type="email"></div>
           </div>
           <div class="grid-2">
+            <div><label>Usuario</label><input id="a-usuario" type="text"></div>
             <div><label>Contraseña</label><input id="a-password" type="text"></div>
-            <div><label>Rol</label>
-              <select id="a-rol">
-                <option value="SUPERVISOR">Supervisor</option>
-                <option value="JEFE_OPERACIONES">Jefe de Operaciones</option>
-                <option value="GERENTE_OPERACIONES">Gerente de Operaciones</option>
-                <option value="ADMIN">Administrador</option>
-              </select>
-            </div>
           </div>
+          <label>Rol</label>
+          <select id="a-rol">
+            <option value="SUPERVISOR">Supervisor</option>
+            <option value="JEFE_OPERACIONES">Jefe de Operaciones</option>
+            <option value="GERENTE_OPERACIONES">Gerente de Operaciones</option>
+          </select>
           <button class="btn" id="btn-crear-admin" style="margin-top:6px;">Crear cuenta</button>
         </div>
-        <div class="seccion-titulo">Cuentas de Operaciones</div>
+        <div class="seccion-titulo">Administradores</div>
         <div id="lista-admins"></div>
       </div>
 
-      <!-- TAB: NOTIFICACIONES -->
-      <div id="tab-notif" class="subpantalla">
-        <div class="seccion-titulo" style="margin-top:0;">Actividad reciente</div>
+      <!-- NOTIFICACIONES -->
+      <div id="tab-notif" class="tab-panel">
+        <button class="btn secundario" id="btn-activar-push" style="margin-bottom:10px;">🔔 Activar notificaciones en este dispositivo</button>
         <div id="lista-notificaciones"></div>
       </div>
 
     </div>
   </section>
 
+  <!-- FICHA / MINI-INVENTARIO DE UN TÉCNICO -->
+  <section id="admin-tecnico-detalle" class="pantalla">
+    <div class="topbar">
+      <button class="volver" id="btn-volver-tecnicos">‹</button>
+      <h1 id="tecnico-detalle-nombre">Técnico</h1>
+    </div>
+    <div class="contenido">
+      <div class="card">
+        <div class="seccion-titulo" style="margin-top:0;">Agregar material a su mini-inventario</div>
+        <p class="meta">Elige uno del catálogo, o escribe uno nuevo (código SKU, nombre y unidad) si todavía no existe.</p>
+        <label>Material existente</label>
+        <select id="inv-item-existente"><option value="">— Elegir del catálogo —</option></select>
+        <div class="grid-2">
+          <div><label>o código SKU nuevo</label><input id="inv-codigo-nuevo" type="text" placeholder="ej. FIL-CAR-0007"></div>
+          <div><label>Nombre del material</label><input id="inv-nombre-nuevo" type="text"></div>
+        </div>
+        <div class="grid-2">
+          <div><label>Unidad</label><input id="inv-unidad-nuevo" type="text" placeholder="unidad, m, litro..."></div>
+          <div><label>Cantidad a asignar</label><input id="inv-cantidad" type="number" min="1" value="1"></div>
+        </div>
+        <button class="btn" id="btn-asignar-material" style="margin-top:6px;">Asignar</button>
+        <div id="inv-error" class="error-msg oculto" style="margin-top:8px;"></div>
+      </div>
+      <div class="seccion-titulo">Lo que trae consigo</div>
+      <div id="lista-inventario-tecnico"></div>
+    </div>
+  </section>
+
 </div>
+<script src="/branding.js"></script>
+<script src="/push-client.js"></script>
 <script src="/admin.js"></script>
 </body>
 </html>

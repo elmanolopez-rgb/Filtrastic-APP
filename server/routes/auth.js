@@ -3,6 +3,7 @@
 // que el flujo completo funcione de punta a punta.
 const express = require('express');
 const router = express.Router();
+const bcrypt = require('bcryptjs');
 const db = require('../db');
 const { signToken } = require('../middleware/auth');
 
@@ -18,12 +19,18 @@ router.post('/login', async (req, res) => {
       [usuario]
     );
     const tecnico = rows[0];
-    // NOTA: comparación en texto plano solo para la fase demo/Replit.
-    // Antes de producción, reemplazar password_hash por bcrypt y comparar con bcrypt.compare.
-    if (!tecnico || !tecnico.activo || tecnico.password_hash !== password) {
+    if (!tecnico || !tecnico.activo) {
       return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
     }
-    const token = signToken({ id: tecnico.id, nombre: tecnico.nombre });
+    // Compatibilidad: si algún registro viejo quedó con texto plano, también se acepta,
+    // pero cualquier cuenta creada/editada desde el panel de admin ya guarda bcrypt.
+    const esValido = tecnico.password_hash.startsWith('$2')
+      ? await bcrypt.compare(password, tecnico.password_hash)
+      : tecnico.password_hash === password;
+    if (!esValido) {
+      return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+    }
+    const token = signToken({ id: tecnico.id, nombre: tecnico.nombre, tipo: 'tecnico' });
     res.json({ token, tecnico: { id: tecnico.id, nombre: tecnico.nombre } });
   } catch (err) {
     console.error(err);

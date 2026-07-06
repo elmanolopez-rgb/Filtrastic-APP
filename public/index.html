@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>App Técnico</title>
+<title>App — Técnico</title>
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#1565c0">
 <link rel="stylesheet" href="/styles.css">
@@ -13,7 +13,7 @@
 
   <!-- ===================== LOGIN ===================== -->
   <section id="pantalla-login" class="pantalla activa">
-    <div class="topbar"><h1 id="login-titulo">App Técnico</h1></div>
+    <div class="topbar"><h1 data-brand data-brand-sufijo="Técnico">Técnico</h1></div>
     <div class="contenido">
       <div class="card" style="margin-top:40px;">
         <div id="login-error" class="error-msg oculto"></div>
@@ -34,19 +34,31 @@
       <span id="estado-sync-badge" class="estado-sync"><span class="punto"></span><span id="estado-sync-texto">sincronizado</span></span>
     </div>
     <div class="contenido">
+      <div class="grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+        <button class="btn secundario" id="btn-ver-historial">📋 Historial</button>
+        <button class="btn secundario" id="btn-ver-mi-inventario">🧰 Mi inventario</button>
+      </div>
       <div id="lista-ordenes"></div>
-      <button class="btn secundario" id="btn-ver-historial" style="margin-top:8px;">Ver órdenes completadas / pendientes</button>
       <button class="btn secundario" id="btn-cerrar-sesion" style="margin-top:8px;">Cerrar sesión</button>
     </div>
   </section>
 
-  <!-- ===================== HISTORIAL ===================== -->
+  <!-- ===================== HISTORIAL DE ÓRDENES TRABAJADAS ===================== -->
   <section id="pantalla-historial" class="pantalla">
     <div class="topbar">
       <button class="volver" data-volver="pantalla-dashboard">‹</button>
-      <h1>Completadas y pendientes</h1>
+      <h1>Historial de órdenes</h1>
     </div>
     <div class="contenido" id="historial-contenido"></div>
+  </section>
+
+  <!-- ===================== MI MINI-INVENTARIO ===================== -->
+  <section id="pantalla-mi-inventario" class="pantalla">
+    <div class="topbar">
+      <button class="volver" data-volver="pantalla-dashboard">‹</button>
+      <h1>Material que traigo</h1>
+    </div>
+    <div class="contenido" id="mi-inventario-contenido"></div>
   </section>
 
   <!-- ===================== DETALLE OT ===================== -->
@@ -135,6 +147,8 @@
 
 </div>
 
+<script src="/branding.js"></script>
+<script src="/push-client.js"></script>
 <script src="/app.js"></script>
 <script src="/sync-engine.js"></script>
 </body>

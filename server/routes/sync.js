@@ -6,16 +6,13 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { registrarEvento } = require('./ordenes');
-const push = require('../push');
+const { enviarSMS } = require('../lib/sms');
+const { notificarSupervisores } = require('../lib/notificar');
 
-async function notificarSupervisoresSync(tipo, mensaje, ot_id) {
-  try {
-    const { rows } = await db.query('SELECT id FROM supervisor WHERE activo = true');
-    await Promise.all(rows.map(s => push.notificar('supervisor', s.id, tipo, mensaje, ot_id)));
-  } catch (err) {
-    console.warn('No se pudo notificar a supervisores (sync):', err.message);
-  }
-}
+const MENSAJES_CLIENTE = {
+  EN_CAMINO: (ot) => `Filtrastic: tu técnico va en camino para tu servicio "${ot.titulo}" (orden ${ot.numero}). Te avisamos cuando llegue.`,
+  EN_SITIO: (ot) => `Filtrastic: tu técnico llegó y ya está iniciando el servicio "${ot.titulo}" (orden ${ot.numero}).`
+};
 
 // POST /api/sync
 // body: { acciones: [ { tipo, accion_uuid, ot_id, payload }, ... ] }
@@ -91,6 +88,12 @@ router.post('/', async (req, res) => {
                 [item_id, item.rows[0].stock_actual, item.rows[0].stock_minimo]
               );
             }
+            await client.query(
+              `UPDATE tecnico_inventario ti SET cantidad_actual = GREATEST(cantidad_actual - $1, 0), actualizado_en = now()
+               FROM orden_trabajo ot
+               WHERE ot.id = $2 AND ti.tecnico_id = ot.tecnico_id AND ti.item_id = $3`,
+              [cantidad, ot_id, item_id]
+            );
             resultados.push({ accion_uuid, ok: true, registro: consumo.rows[0] });
           }
           break;
@@ -103,43 +106,56 @@ router.post('/', async (req, res) => {
              RETURNING *`,
             [ot_id, firma_base64]
           );
-          const ot = await client.query('SELECT * FROM orden_trabajo WHERE id = $1 FOR UPDATE', [ot_id]);
+          const ot = await client.query('SELECT estado FROM orden_trabajo WHERE id = $1 FOR UPDATE', [ot_id]);
           if (ot.rows[0] && ot.rows[0].estado === 'PENDIENTE_CIERRE') {
             await client.query(
-              `UPDATE orden_trabajo SET estado = 'COMPLETADA', hora_cierre = now(), actualizado_en = now() WHERE id = $1`,
+              `UPDATE orden_trabajo SET estado = 'COMPLETADA', actualizado_en = now() WHERE id = $1`,
               [ot_id]
             );
             await registrarEvento(client, ot_id, 'Cambio de estado: PENDIENTE_CIERRE → COMPLETADA', 'Firma digital capturada (sync)');
-            notificarSupervisoresSync('ORDEN_COMPLETADA', `La orden ${ot.rows[0].numero} fue completada.`, ot_id);
-            push.notificar('tecnico', ot.rows[0].tecnico_id, 'ORDEN_COMPLETADA', `Completaste la orden ${ot.rows[0].numero}.`, ot_id).catch(() => {});
           }
           resultados.push({ accion_uuid, ok: true, registro: rows[0] });
           break;
         }
         case 'estado': {
-          const { estado_nuevo, motivo } = payload;
-          const COLUMNA_HORA = {
-            EN_CAMINO: 'hora_en_camino', EN_SITIO: 'hora_en_sitio', EN_EJECUCION: 'hora_inicio_ejecucion',
-            PENDIENTE: 'hora_pendiente', COMPLETADA: 'hora_cierre'
-          };
-          const actual = await client.query('SELECT * FROM orden_trabajo WHERE id = $1 FOR UPDATE', [ot_id]);
+          const { estado_nuevo, motivo_pendiente } = payload;
+          const actual = await client.query(
+            `SELECT ot.*, t.nombre AS tecnico_nombre FROM orden_trabajo ot
+             LEFT JOIN tecnico t ON t.id = ot.tecnico_id WHERE ot.id = $1 FOR UPDATE OF ot`,
+            [ot_id]
+          );
           if (actual.rows.length && actual.rows[0].estado !== estado_nuevo) {
-            const columnaHora = COLUMNA_HORA[estado_nuevo];
-            const motivoFinal = estado_nuevo === 'PENDIENTE' ? (motivo || null) : actual.rows[0].motivo_pendiente;
             await client.query(
-              `UPDATE orden_trabajo SET estado = $1, motivo_pendiente = $2, actualizado_en = now()
-                   ${columnaHora ? `, ${columnaHora} = now()` : ''}
-               WHERE id = $3`,
-              [estado_nuevo, motivoFinal, ot_id]
+              `UPDATE orden_trabajo SET estado = $1, actualizado_en = now(), motivo_pendiente = $2 WHERE id = $3`,
+              [estado_nuevo, estado_nuevo === 'PENDIENTE' ? (motivo_pendiente || 'Sin detalle (capturado offline)') : null, ot_id]
             );
             await registrarEvento(client, ot_id, `Cambio de estado: ${actual.rows[0].estado} → ${estado_nuevo}`, 'Sincronizado desde offline');
-            if (estado_nuevo === 'COMPLETADA') {
-              notificarSupervisoresSync('ORDEN_COMPLETADA', `La orden ${actual.rows[0].numero} fue completada.`, ot_id);
-              push.notificar('tecnico', actual.rows[0].tecnico_id, 'ORDEN_COMPLETADA', `Completaste la orden ${actual.rows[0].numero}.`, ot_id).catch(() => {});
-            } else if (estado_nuevo === 'PENDIENTE') {
-              notificarSupervisoresSync('ORDEN_PENDIENTE', `La orden ${actual.rows[0].numero} quedó pendiente: ${motivo || ''}`, ot_id);
-              push.notificar('tecnico', actual.rows[0].tecnico_id, 'ORDEN_PENDIENTE', `Marcaste la orden ${actual.rows[0].numero} como pendiente.`, ot_id).catch(() => {});
-            }
+
+            // Efectos secundarios best-effort — no deben tumbar la sincronización si fallan.
+            const ot = { ...actual.rows[0], estado: estado_nuevo };
+            (async () => {
+              try {
+                if (MENSAJES_CLIENTE[estado_nuevo] && ot.cliente_telefono) {
+                  await enviarSMS(ot.cliente_telefono, MENSAJES_CLIENTE[estado_nuevo](ot));
+                }
+                if (estado_nuevo === 'COMPLETADA') {
+                  await notificarSupervisores({
+                    titulo: 'Orden completada',
+                    cuerpo: `${ot.tecnico_nombre || 'Un técnico'} completó la orden ${ot.numero} — ${ot.cliente_nombre}.`,
+                    ot_id: ot.id
+                  });
+                }
+                if (estado_nuevo === 'PENDIENTE') {
+                  await notificarSupervisores({
+                    titulo: 'Orden marcada como pendiente',
+                    cuerpo: `${ot.tecnico_nombre || 'Un técnico'} dejó pendiente la orden ${ot.numero} (${ot.cliente_nombre}). Motivo: ${motivo_pendiente || 'sin detalle'}`,
+                    ot_id: ot.id
+                  });
+                }
+              } catch (e) {
+                console.error('[sync] error en efectos secundarios de estado:', e.message);
+              }
+            })();
           }
           resultados.push({ accion_uuid, ok: true });
           break;

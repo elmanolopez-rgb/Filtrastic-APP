@@ -1,25 +1,18 @@
 /* ============================================================
-   admin.js — Panel de Operaciones
-   Roles: ADMIN, GERENTE_OPERACIONES, JEFE_OPERACIONES, SUPERVISOR.
-   Solo ADMIN ve y usa la pestaña "Administradores".
+   admin.js — Panel de Operaciones (Gerente/Jefe/Supervisor)
+   Crea y asigna órdenes, gestiona técnicos (ficha + mini-inventario),
+   administra otras cuentas de Operaciones, y muestra notificaciones
+   en tiempo (casi) real vía polling + push en background.
    ============================================================ */
 
 let adminToken = null;
 let adminInfo = null;
-let tecnicoSeleccionadoId = null;
-let cacheTecnicos = [];
-let cacheCatalogo = [];
+let tecnicoDetalleId = null;
 let intervaloPolling = null;
 
 function mostrarAdmin(id) {
   document.querySelectorAll('#admin-app .pantalla').forEach(p => p.classList.remove('activa'));
   document.getElementById(id).classList.add('activa');
-}
-
-function mostrarTab(id) {
-  document.querySelectorAll('.subpantalla').forEach(p => p.classList.remove('activa'));
-  document.getElementById(id).classList.add('activa');
-  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('activo', b.dataset.tab === id));
 }
 
 async function adminFetch(path, opciones = {}) {
@@ -31,16 +24,6 @@ async function adminFetch(path, opciones = {}) {
   return data;
 }
 
-/* ---------------- Marca configurable ---------------- */
-(async function cargarBranding() {
-  try {
-    const config = await fetch('/api/config').then(r => r.json());
-    document.getElementById('admin-titulo-login').textContent = `${config.nombre_app} · Operaciones`;
-    document.title = `${config.nombre_app} · Operaciones`;
-  } catch { /* se queda el texto genérico */ }
-})();
-
-/* ---------------- Login ---------------- */
 document.getElementById('btn-admin-login').addEventListener('click', async () => {
   const usuario = document.getElementById('admin-usuario').value.trim();
   const password = document.getElementById('admin-password').value;
@@ -69,250 +52,82 @@ document.getElementById('btn-admin-logout').addEventListener('click', () => {
 });
 
 /* ---------------- Tabs ---------------- */
-document.querySelectorAll('.tabs button').forEach(btn => {
+document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    mostrarTab(btn.dataset.tab);
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('activa'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('activa'));
+    btn.classList.add('activa');
+    document.getElementById(btn.dataset.tab).classList.add('activa');
+    if (btn.dataset.tab === 'tab-tecnicos') cargarTecnicosAdmin();
+    if (btn.dataset.tab === 'tab-admins') cargarAdmins();
     if (btn.dataset.tab === 'tab-notif') cargarNotificaciones();
   });
 });
 
 async function iniciarPanel() {
-  document.getElementById('admin-saludo').textContent = `${adminInfo.nombre} · ${adminInfo.rol.replace(/_/g, ' ')}`;
-  document.getElementById('tab-btn-admins').classList.toggle('oculto', adminInfo.rol !== 'ADMIN');
+  document.getElementById('admin-saludo').textContent = `${adminInfo.nombre} · ${adminInfo.rol.replace('_', ' ')}`;
   mostrarAdmin('admin-panel');
-  mostrarTab('tab-ordenes');
   await cargarTecnicos();
   await cargarOrdenes();
-  cargarCatalogo();
-  suscribirNotificacionesAdmin();
+  await actualizarConteoNotificaciones();
+  // "Tiempo real" ligero: refresca notificaciones y la lista de órdenes cada
+  // 15s mientras el panel está abierto. Lo instantáneo de verdad (aunque la
+  // pestaña esté cerrada) lo cubre la notificación push.
   if (intervaloPolling) clearInterval(intervaloPolling);
-  // Actualización casi en tiempo real de la lista de órdenes, sin depender solo del push
   intervaloPolling = setInterval(() => {
+    actualizarConteoNotificaciones();
     if (document.getElementById('tab-ordenes').classList.contains('activa')) cargarOrdenes();
-  }, 8000);
+  }, 15000);
 }
 
-/* ---------------- Técnicos ---------------- */
+/* ---------------- Técnicos (selector para asignar OT) ---------------- */
 async function cargarTecnicos() {
+  const select = document.getElementById('f-tecnico');
+  const filtro = document.getElementById('f-filtro-tecnico');
   try {
-    cacheTecnicos = await adminFetch('/api/admin/tecnicos');
-    const selectOT = document.getElementById('f-tecnico');
-    const selectFiltro = document.getElementById('f-filtro-tecnico');
-    selectOT.innerHTML = cacheTecnicos.map(t => `<option value="${t.id}">${t.nombre}${t.nivel ? ' · ' + t.nivel : ''}</option>`).join('');
-    selectFiltro.innerHTML = '<option value="">Todos los técnicos</option>' +
-      cacheTecnicos.map(t => `<option value="${t.id}">${t.nombre}</option>`).join('');
-    renderListaTecnicos();
+    const tecnicos = await adminFetch('/api/admin/tecnicos');
+    select.innerHTML = tecnicos.map(t => `<option value="${t.id}">${t.nombre} (${t.nivel || t.tipo})</option>`).join('');
+    filtro.innerHTML = '<option value="">Todos</option>' + tecnicos.map(t => `<option value="${t.id}">${t.nombre}</option>`).join('');
   } catch (err) {
-    document.getElementById('lista-tecnicos-admin').innerHTML = `<p class="error-msg">${err.message}</p>`;
+    select.innerHTML = '<option value="">No se pudieron cargar los técnicos</option>';
   }
 }
 
-function renderListaTecnicos() {
-  const cont = document.getElementById('lista-tecnicos-admin');
-  if (cacheTecnicos.length === 0) {
-    cont.innerHTML = '<p class="meta">Aún no hay técnicos registrados.</p>';
-    return;
-  }
-  cont.innerHTML = cacheTecnicos.map(t => `
-    <div class="ot-row" data-tecnico="${t.id}">
-      <div class="info">
-        <div class="num">${t.nombre} ${t.nivel ? '· ' + t.nivel : ''}</div>
-        <div class="meta">${t.tipo === 'tercerizado' ? 'Tercerizado — ' + (t.empresa_nombre || '') : 'Interno'} ${t.numero_certificado ? '· Cert. ' + t.numero_certificado : ''}</div>
-      </div>
-      <span class="tag-estado">Mini-inventario</span>
-    </div>`).join('');
-  cont.querySelectorAll('[data-tecnico]').forEach(el => {
-    el.addEventListener('click', () => abrirMiniInventario(Number(el.dataset.tecnico)));
-  });
-}
-
-document.getElementById('t-tipo').addEventListener('change', (e) => {
-  document.getElementById('wrap-empresa').classList.toggle('oculto', e.target.value !== 'tercerizado');
-});
-
-document.getElementById('btn-crear-tecnico').addEventListener('click', async () => {
-  const errBox = document.getElementById('tecnico-crear-error');
-  errBox.classList.add('oculto');
-  const payload = {
-    nombre: document.getElementById('t-nombre').value.trim(),
-    usuario: document.getElementById('t-usuario').value.trim(),
-    password: document.getElementById('t-password').value,
-    telefono: document.getElementById('t-telefono').value.trim(),
-    correo: document.getElementById('t-correo').value.trim(),
-    numero_certificado: document.getElementById('t-certificado').value.trim(),
-    nivel: document.getElementById('t-nivel').value || null,
-    tipo: document.getElementById('t-tipo').value,
-    empresa_nombre: document.getElementById('t-empresa').value.trim()
-  };
-  if (!payload.nombre || !payload.usuario || !payload.password) {
-    errBox.textContent = 'Nombre, usuario y contraseña son obligatorios.';
-    errBox.classList.remove('oculto');
-    return;
-  }
-  try {
-    await adminFetch('/api/admin/tecnicos', { method: 'POST', body: JSON.stringify(payload) });
-    ['t-nombre', 't-usuario', 't-password', 't-telefono', 't-correo', 't-certificado', 't-empresa']
-      .forEach(id => document.getElementById(id).value = '');
-    await cargarTecnicos();
-  } catch (err) {
-    errBox.textContent = err.message;
-    errBox.classList.remove('oculto');
-  }
-});
-
-/* ---------------- Mini-inventario del técnico ---------------- */
-async function abrirMiniInventario(tecnicoId) {
-  tecnicoSeleccionadoId = tecnicoId;
-  const tecnico = cacheTecnicos.find(t => t.id === tecnicoId);
-  document.getElementById('mini-inv-titulo').textContent = `Mini-inventario de ${tecnico ? tecnico.nombre : ''}`;
-  document.getElementById('card-mini-inventario').classList.remove('oculto');
-
-  if (cacheCatalogo.length === 0) await cargarCatalogo();
-  let asignado = [];
-  try {
-    asignado = await adminFetch(`/api/admin/tecnicos/${tecnicoId}/inventario`);
-  } catch { /* si falla, se muestra el catálogo en cero */ }
-  const cantidades = {};
-  asignado.forEach(a => cantidades[a.item_id] = a.cantidad_asignada);
-
-  const cont = document.getElementById('mini-inventario-lista');
-  cont.innerHTML = cacheCatalogo.map(item => `
-    <div class="fila-inv" data-item="${item.id}">
-      <div class="nombre">${item.nombre} <span class="meta">(${item.codigo})</span></div>
-      <input type="number" min="0" value="${cantidades[item.id] || 0}">
-    </div>`).join('');
-
-  document.getElementById('card-mini-inventario').scrollIntoView({ behavior: 'smooth' });
-}
-
-document.getElementById('btn-guardar-mini-inv').addEventListener('click', async () => {
-  if (!tecnicoSeleccionadoId) return;
-  const filas = document.querySelectorAll('#mini-inventario-lista .fila-inv');
-  try {
-    for (const fila of filas) {
-      const item_id = Number(fila.dataset.item);
-      const cantidad_asignada = Number(fila.querySelector('input').value) || 0;
-      await adminFetch(`/api/admin/tecnicos/${tecnicoSeleccionadoId}/inventario`, {
-        method: 'POST', body: JSON.stringify({ item_id, cantidad_asignada })
-      });
-    }
-    document.getElementById('btn-guardar-mini-inv').textContent = '✓ Guardado';
-    setTimeout(() => document.getElementById('btn-guardar-mini-inv').textContent = 'Guardar cambios', 1500);
-  } catch (err) {
-    alert(err.message);
-  }
-});
-
-/* ---------------- Catálogo (SKU) ---------------- */
-async function cargarCatalogo() {
-  try {
-    cacheCatalogo = await adminFetch('/api/admin/inventario');
-    const cont = document.getElementById('lista-catalogo');
-    cont.innerHTML = cacheCatalogo.map(i => `
-      <div class="ot-row" style="cursor:default;">
-        <div class="info">
-          <div class="num">${i.nombre}</div>
-          <div class="meta">${i.codigo} · ${i.categoria}${i.subcategoria ? ' / ' + i.subcategoria : ''} · stock ${i.stock_actual} ${i.unidad}</div>
-        </div>
-      </div>`).join('');
-  } catch (err) {
-    document.getElementById('lista-catalogo').innerHTML = `<p class="error-msg">${err.message}</p>`;
-  }
-}
-
-document.getElementById('btn-crear-item').addEventListener('click', async () => {
-  const errBox = document.getElementById('inv-crear-error');
-  errBox.classList.add('oculto');
-  const payload = {
-    codigo: document.getElementById('i-codigo').value.trim(),
-    nombre: document.getElementById('i-nombre').value.trim(),
-    categoria: document.getElementById('i-categoria').value.trim(),
-    subcategoria: document.getElementById('i-subcategoria').value.trim(),
-    unidad: document.getElementById('i-unidad').value.trim(),
-    stock_actual: Number(document.getElementById('i-stock').value) || 0,
-    stock_minimo: Number(document.getElementById('i-stock-min').value) || 0
-  };
-  if (!payload.codigo || !payload.nombre || !payload.categoria || !payload.unidad) {
-    errBox.textContent = 'Código SKU, nombre, categoría y unidad son obligatorios.';
-    errBox.classList.remove('oculto');
-    return;
-  }
-  try {
-    await adminFetch('/api/admin/inventario', { method: 'POST', body: JSON.stringify(payload) });
-    ['i-codigo', 'i-nombre', 'i-categoria', 'i-subcategoria', 'i-unidad'].forEach(id => document.getElementById(id).value = '');
-    document.getElementById('i-stock').value = '0';
-    document.getElementById('i-stock-min').value = '0';
-    await cargarCatalogo();
-  } catch (err) {
-    errBox.textContent = err.message;
-    errBox.classList.remove('oculto');
-  }
-});
-
-/* ---------------- Órdenes de trabajo ---------------- */
+/* ---------------- Órdenes ---------------- */
 const ESTADO_LABEL = {
   ASIGNADA: 'Asignada', EN_CAMINO: 'En camino', EN_SITIO: 'En sitio',
   EN_EJECUCION: 'En ejecución', PENDIENTE_CIERRE: 'Pendiente cierre',
-  PENDIENTE: 'Pendiente', COMPLETADA: 'Completada'
+  PENDIENTE: 'Pendiente (excepción)', COMPLETADA: 'Completada'
 };
-
-document.getElementById('f-filtro-tecnico').addEventListener('change', cargarOrdenes);
 
 async function cargarOrdenes() {
   const cont = document.getElementById('lista-ot-admin');
+  const tecnico_id = document.getElementById('f-filtro-tecnico').value;
+  const estado = document.getElementById('f-filtro-estado').value;
+  const qs = new URLSearchParams();
+  if (tecnico_id) qs.set('tecnico_id', tecnico_id);
+  if (estado) qs.set('estado', estado);
   try {
-    const tecnicoId = document.getElementById('f-filtro-tecnico').value;
-    const url = tecnicoId ? `/api/admin/ordenes?tecnico_id=${tecnicoId}` : '/api/admin/ordenes';
-    const ordenes = await adminFetch(url);
+    const ordenes = await adminFetch(`/api/admin/ordenes?${qs.toString()}`);
     if (ordenes.length === 0) {
-      cont.innerHTML = '<p class="meta">Aún no se ha creado ninguna orden.</p>';
+      cont.innerHTML = '<p class="meta">No hay órdenes con ese filtro.</p>';
       return;
     }
     cont.innerHTML = ordenes.map(o => `
-      <div class="ot-row" data-ot="${o.id}">
+      <div class="ot-row">
         <div class="info">
           <div class="num">${o.numero} · ${o.titulo}</div>
           <div class="meta">${o.cliente_nombre} — asignada a ${o.tecnico_nombre || 'sin técnico'}</div>
+          ${o.motivo_pendiente ? `<div class="meta" style="color:#b45309;">Motivo pendiente: ${o.motivo_pendiente}</div>` : ''}
         </div>
         <span class="tag-estado ${o.estado}">${ESTADO_LABEL[o.estado] || o.estado}</span>
       </div>`).join('');
-    cont.querySelectorAll('[data-ot]').forEach(el => {
-      el.addEventListener('click', () => abrirDetalleOT(Number(el.dataset.ot)));
-    });
   } catch (err) {
     cont.innerHTML = `<p class="error-msg">${err.message}</p>`;
   }
 }
-
-async function abrirDetalleOT(otId) {
-  mostrarTab('tab-detalle-ot');
-  const cont = document.getElementById('detalle-ot-admin-contenido');
-  cont.innerHTML = '<p class="meta">Cargando...</p>';
-  try {
-    const { orden, timeline } = await adminFetch(`/api/admin/ordenes/${otId}`);
-    cont.innerHTML = `
-      <div class="card">
-        <div class="titulo" style="font-weight:700;">${orden.numero} · ${orden.titulo}</div>
-        <p class="meta">${orden.cliente_nombre} — ${orden.tecnico_nombre || 'sin técnico'}</p>
-        <p class="meta">Estado: <b>${ESTADO_LABEL[orden.estado] || orden.estado}</b></p>
-        ${orden.motivo_pendiente ? `<p class="meta">Motivo pendiente: ${orden.motivo_pendiente}</p>` : ''}
-      </div>
-      <div class="seccion-titulo">Línea de tiempo</div>
-      ${timeline.map(ev => `
-        <div class="timeline-item">
-          <div class="punto"></div>
-          <div class="txt">
-            <div class="t">${ev.titulo}</div>
-            <div class="f">${new Date(ev.ocurrido_en).toLocaleString('es-GT')}</div>
-            ${ev.descripcion ? `<div class="f">${ev.descripcion}</div>` : ''}
-          </div>
-        </div>`).join('') || '<p class="meta">Sin eventos todavía.</p>'}
-    `;
-  } catch (err) {
-    cont.innerHTML = `<p class="error-msg">${err.message}</p>`;
-  }
-}
-document.getElementById('btn-volver-ordenes').addEventListener('click', () => mostrarTab('tab-ordenes'));
+document.getElementById('f-filtro-tecnico').addEventListener('change', cargarOrdenes);
+document.getElementById('f-filtro-estado').addEventListener('change', cargarOrdenes);
 
 document.getElementById('btn-crear-ot').addEventListener('click', async () => {
   const errBox = document.getElementById('admin-crear-error');
@@ -344,6 +159,7 @@ document.getElementById('btn-crear-ot').addEventListener('click', async () => {
     ['f-titulo', 'f-cliente-nombre', 'f-cliente-contacto', 'f-cliente-telefono', 'f-direccion', 'f-sistema', 'f-descripcion']
       .forEach(id => document.getElementById(id).value = '');
     document.getElementById('f-programado').value = '';
+    document.querySelector('.tab-btn[data-tab="tab-ordenes"]').click();
     await cargarOrdenes();
   } catch (err) {
     errBox.textContent = err.message;
@@ -351,43 +167,175 @@ document.getElementById('btn-crear-ot').addEventListener('click', async () => {
   }
 });
 
-/* ---------------- Administradores (solo ADMIN) ---------------- */
-async function cargarAdmins() {
-  if (adminInfo.rol !== 'ADMIN') return;
+/* ---------------- Técnicos: gestión completa ---------------- */
+document.getElementById('t-tipo').addEventListener('change', (e) => {
+  document.getElementById('t-empresa-wrap').classList.toggle('oculto', e.target.value !== 'tercerizado');
+});
+
+async function cargarTecnicosAdmin() {
+  const cont = document.getElementById('lista-tecnicos-admin');
   try {
-    const admins = await adminFetch('/api/admin/administradores');
-    document.getElementById('lista-admins').innerHTML = admins.map(a => `
-      <div class="ot-row" style="cursor:default;">
+    const tecnicos = await adminFetch('/api/admin/tecnicos');
+    if (tecnicos.length === 0) {
+      cont.innerHTML = '<p class="meta">Aún no hay técnicos registrados.</p>';
+      return;
+    }
+    cont.innerHTML = tecnicos.map(t => `
+      <div class="ot-row" data-id="${t.id}" style="cursor:pointer;">
         <div class="info">
-          <div class="num">${a.nombre}</div>
-          <div class="meta">${a.usuario} · ${a.correo || ''} · ${a.rol.replace(/_/g, ' ')}</div>
+          <div class="num">${t.nombre} ${t.nivel ? `· ${t.nivel}` : ''}</div>
+          <div class="meta">${t.tipo === 'tercerizado' ? `Tercerizado — ${t.empresa_tercero || 'sin empresa'}` : 'Interno'} ${t.numero_certificado ? `· Cert. ${t.numero_certificado}` : ''}</div>
         </div>
+        <span class="tag-estado">Ver inventario</span>
       </div>`).join('');
+    cont.querySelectorAll('.ot-row').forEach(row => {
+      row.addEventListener('click', () => abrirTecnicoDetalle(Number(row.dataset.id), tecnicos.find(t => t.id === Number(row.dataset.id))));
+    });
   } catch (err) {
-    document.getElementById('lista-admins').innerHTML = `<p class="error-msg">${err.message}</p>`;
+    cont.innerHTML = `<p class="error-msg">${err.message}</p>`;
   }
 }
 
-document.getElementById('tab-btn-admins').addEventListener('click', cargarAdmins);
+document.getElementById('btn-crear-tecnico').addEventListener('click', async () => {
+  const errBox = document.getElementById('tecnico-crear-error');
+  errBox.classList.add('oculto');
+  const payload = {
+    nombre: document.getElementById('t-nombre').value.trim(),
+    telefono: document.getElementById('t-telefono').value.trim(),
+    usuario: document.getElementById('t-usuario').value.trim(),
+    password: document.getElementById('t-password').value,
+    numero_certificado: document.getElementById('t-certificado').value.trim(),
+    nivel: document.getElementById('t-nivel').value || null,
+    tipo: document.getElementById('t-tipo').value,
+    empresa_tercero: document.getElementById('t-empresa').value.trim()
+  };
+  if (!payload.nombre || !payload.usuario || !payload.password) {
+    errBox.textContent = 'Nombre, usuario y contraseña son obligatorios.';
+    errBox.classList.remove('oculto');
+    return;
+  }
+  try {
+    await adminFetch('/api/admin/tecnicos', { method: 'POST', body: JSON.stringify(payload) });
+    ['t-nombre', 't-telefono', 't-usuario', 't-password', 't-certificado', 't-empresa'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('t-nivel').value = '';
+    document.getElementById('t-tipo').value = 'interno';
+    document.getElementById('t-empresa-wrap').classList.add('oculto');
+    await cargarTecnicosAdmin();
+    await cargarTecnicos();
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.classList.remove('oculto');
+  }
+});
+
+/* ---------------- Ficha de técnico + mini-inventario ---------------- */
+async function abrirTecnicoDetalle(id, tecnico) {
+  tecnicoDetalleId = id;
+  document.getElementById('tecnico-detalle-nombre').textContent = tecnico ? tecnico.nombre : 'Técnico';
+  mostrarAdmin('admin-tecnico-detalle');
+  await cargarCatalogoParaSelect();
+  await cargarInventarioTecnico();
+}
+document.getElementById('btn-volver-tecnicos').addEventListener('click', () => mostrarAdmin('admin-panel'));
+
+async function cargarCatalogoParaSelect() {
+  const select = document.getElementById('inv-item-existente');
+  try {
+    const catalogo = await adminFetch('/api/inventario'); // requiere token de técnico normalmente, pero usa el mismo authMiddleware genérico
+    select.innerHTML = '<option value="">— Elegir del catálogo —</option>' +
+      catalogo.map(i => `<option value="${i.id}">${i.codigo} · ${i.nombre}</option>`).join('');
+  } catch {
+    select.innerHTML = '<option value="">— Catálogo no disponible, usa un código nuevo —</option>';
+  }
+}
+
+async function cargarInventarioTecnico() {
+  const cont = document.getElementById('lista-inventario-tecnico');
+  try {
+    const items = await adminFetch(`/api/admin/tecnicos/${tecnicoDetalleId}/inventario`);
+    if (items.length === 0) {
+      cont.innerHTML = '<p class="meta">Este técnico todavía no tiene material asignado.</p>';
+      return;
+    }
+    cont.innerHTML = items.map(it => `
+      <div class="ot-row">
+        <div class="info">
+          <div class="num">${it.nombre}</div>
+          <div class="meta">${it.codigo} · asignado histórico: ${it.cantidad_asignada} ${it.unidad}</div>
+        </div>
+        <span class="tag-estado">${it.cantidad_actual} ${it.unidad} en mano</span>
+      </div>`).join('');
+  } catch (err) {
+    cont.innerHTML = `<p class="error-msg">${err.message}</p>`;
+  }
+}
+
+document.getElementById('btn-asignar-material').addEventListener('click', async () => {
+  const errBox = document.getElementById('inv-error');
+  errBox.classList.add('oculto');
+  const item_id = document.getElementById('inv-item-existente').value || undefined;
+  const codigo = document.getElementById('inv-codigo-nuevo').value.trim() || undefined;
+  const nombre = document.getElementById('inv-nombre-nuevo').value.trim() || undefined;
+  const unidad = document.getElementById('inv-unidad-nuevo').value.trim() || undefined;
+  const cantidad = Number(document.getElementById('inv-cantidad').value);
+
+  if (!item_id && !(codigo && nombre && unidad)) {
+    errBox.textContent = 'Elige un material del catálogo, o completa código + nombre + unidad para uno nuevo.';
+    errBox.classList.remove('oculto');
+    return;
+  }
+  try {
+    await adminFetch(`/api/admin/tecnicos/${tecnicoDetalleId}/inventario`, {
+      method: 'POST',
+      body: JSON.stringify({ item_id, codigo, nombre, unidad, cantidad })
+    });
+    ['inv-codigo-nuevo', 'inv-nombre-nuevo', 'inv-unidad-nuevo'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('inv-cantidad').value = 1;
+    document.getElementById('inv-item-existente').value = '';
+    await cargarInventarioTecnico();
+    await cargarCatalogoParaSelect();
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.classList.remove('oculto');
+  }
+});
+
+/* ---------------- Administradores ---------------- */
+async function cargarAdmins() {
+  const cont = document.getElementById('lista-admins');
+  try {
+    const admins = await adminFetch('/api/admin/administradores');
+    cont.innerHTML = admins.map(a => `
+      <div class="ot-row">
+        <div class="info">
+          <div class="num">${a.nombre} ${!a.activo ? '(inactivo)' : ''}</div>
+          <div class="meta">${a.usuario} ${a.correo ? `· ${a.correo}` : ''}</div>
+        </div>
+        <span class="tag-estado">${a.rol.replace('_', ' ')}</span>
+      </div>`).join('');
+  } catch (err) {
+    cont.innerHTML = `<p class="error-msg">${err.message}</p>`;
+  }
+}
 
 document.getElementById('btn-crear-admin').addEventListener('click', async () => {
-  const errBox = document.getElementById('admin-crear-cuenta-error');
+  const errBox = document.getElementById('admin-crear-admin-error');
   errBox.classList.add('oculto');
   const payload = {
     nombre: document.getElementById('a-nombre').value.trim(),
-    usuario: document.getElementById('a-usuario').value.trim(),
     correo: document.getElementById('a-correo').value.trim(),
+    usuario: document.getElementById('a-usuario').value.trim(),
     password: document.getElementById('a-password').value,
     rol: document.getElementById('a-rol').value
   };
-  if (!payload.nombre || !payload.usuario || !payload.correo || !payload.password) {
-    errBox.textContent = 'Todos los campos son obligatorios.';
+  if (!payload.nombre || !payload.usuario || !payload.password) {
+    errBox.textContent = 'Nombre, usuario y contraseña son obligatorios.';
     errBox.classList.remove('oculto');
     return;
   }
   try {
     await adminFetch('/api/admin/administradores', { method: 'POST', body: JSON.stringify(payload) });
-    ['a-nombre', 'a-usuario', 'a-correo', 'a-password'].forEach(id => document.getElementById(id).value = '');
+    ['a-nombre', 'a-correo', 'a-usuario', 'a-password'].forEach(id => document.getElementById(id).value = '');
     await cargarAdmins();
   } catch (err) {
     errBox.textContent = err.message;
@@ -395,55 +343,51 @@ document.getElementById('btn-crear-admin').addEventListener('click', async () =>
   }
 });
 
-/* ---------------- Notificaciones ---------------- */
+/* ---------------- Notificaciones + push ---------------- */
+async function actualizarConteoNotificaciones() {
+  try {
+    const notifs = await adminFetch('/api/admin/notificaciones');
+    const noLeidas = notifs.filter(n => !n.leida).length;
+    const badge = document.getElementById('notif-conteo');
+    if (noLeidas > 0) { badge.textContent = noLeidas; badge.classList.remove('oculto'); }
+    else badge.classList.add('oculto');
+  } catch { /* silencioso: es solo el contador */ }
+}
+
 async function cargarNotificaciones() {
   const cont = document.getElementById('lista-notificaciones');
   try {
-    const notifs = await adminFetch('/api/push/notificaciones');
+    const notifs = await adminFetch('/api/admin/notificaciones');
     if (notifs.length === 0) {
-      cont.innerHTML = '<p class="meta">Sin actividad reciente.</p>';
+      cont.innerHTML = '<p class="meta">Sin notificaciones todavía.</p>';
       return;
     }
     cont.innerHTML = notifs.map(n => `
-      <div class="notif-item">
-        <div>${n.mensaje}</div>
+      <div class="notif-item ${n.leida ? '' : 'no-leida'}" data-id="${n.id}">
+        <div>${n.titulo}</div>
+        <div class="meta">${n.cuerpo || ''}</div>
         <div class="meta">${new Date(n.creado_en).toLocaleString('es-GT')}</div>
       </div>`).join('');
+    cont.querySelectorAll('.notif-item').forEach(el => {
+      el.addEventListener('click', async () => {
+        await adminFetch(`/api/admin/notificaciones/${el.dataset.id}/leida`, { method: 'PATCH' });
+        el.classList.remove('no-leida');
+        actualizarConteoNotificaciones();
+      });
+    });
   } catch (err) {
     cont.innerHTML = `<p class="error-msg">${err.message}</p>`;
   }
 }
+document.getElementById('btn-notificaciones').addEventListener('click', () => {
+  document.querySelector('.tab-btn[data-tab="tab-notif"]').click();
+});
 
-function base64UrlAUint8Array(base64Url) {
-  const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);
-  const base64 = (base64Url + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(base64);
-  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
-}
-
-async function suscribirNotificacionesAdmin() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-  try {
-    if (!navigator.serviceWorker.controller) {
-      await navigator.serviceWorker.register('/sw.js');
-    }
-    const { publicKey, habilitado } = await fetch('/api/push/vapid-public-key').then(r => r.json());
-    if (!habilitado || !publicKey) return;
-    const permiso = await Notification.requestPermission();
-    if (permiso !== 'granted') return;
-    const registro = await navigator.serviceWorker.ready;
-    let suscripcion = await registro.pushManager.getSubscription();
-    if (!suscripcion) {
-      suscripcion = await registro.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: base64UrlAUint8Array(publicKey)
-      });
-    }
-    await adminFetch('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: suscripcion }) });
-  } catch (err) {
-    console.warn('No se pudo activar notificaciones push:', err.message);
-  }
-}
+document.getElementById('btn-activar-push').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-activar-push');
+  const r = await activarNotificacionesPush('/api/admin/push/subscribe', adminToken);
+  btn.textContent = r.ok ? '✅ Notificaciones activadas' : `No se pudo activar (${r.motivo})`;
+});
 
 // Restaura sesión si ya había una activa en esta pestaña
 (function iniciar() {

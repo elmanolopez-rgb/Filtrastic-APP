@@ -5,7 +5,7 @@
    ============================================================ */
 
 const DB_NAME = 'filtrastic-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let db;
 
 // Definición fija del checklist técnico: 14 ítems / 4 secciones
@@ -44,6 +44,7 @@ function abrirDB() {
         store.createIndex('estado', 'estado');
       }
       if (!_db.objectStoreNames.contains('inventario')) _db.createObjectStore('inventario', { keyPath: 'id' });
+      if (!_db.objectStoreNames.contains('mi_inventario_cache')) _db.createObjectStore('mi_inventario_cache', { keyPath: 'clave' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -142,9 +143,11 @@ document.getElementById('btn-login').addEventListener('click', async () => {
     estadoApp.token = data.token;
     estadoApp.tecnico = data.tecnico;
     await idbPut('sesion', { clave: 'auth', token: data.token, tecnico: data.tecnico });
+    if (typeof activarNotificacionesPush === 'function') {
+      activarNotificacionesPush('/api/push/subscribe', data.token);
+    }
     await cargarDashboard();
     mostrarPantalla('pantalla-dashboard');
-    suscribirNotificaciones();
   } catch (err) {
     // Si no hay red, permitimos reintento; el login requiere conexión al menos la primera vez.
     errorBox.textContent = err.message.includes('fetch') ? 'Sin conexión. Se necesita Internet solo para el primer inicio de sesión.' : err.message;
@@ -158,6 +161,65 @@ document.getElementById('btn-cerrar-sesion').addEventListener('click', async () 
   await idbDelete('sesion', 'auth');
   mostrarPantalla('pantalla-login');
 });
+
+document.getElementById('btn-ver-historial').addEventListener('click', renderHistorial);
+document.getElementById('btn-ver-mi-inventario').addEventListener('click', renderMiInventario);
+
+async function renderHistorial() {
+  mostrarPantalla('pantalla-historial');
+  const cont = document.getElementById('historial-contenido');
+  cont.innerHTML = '<p class="meta">Cargando...</p>';
+  let ordenes = [];
+  try {
+    ordenes = await apiFetch(`/api/ordenes?tecnico_id=${estadoApp.tecnico.id}&historial=1`);
+  } catch {
+    ordenes = (await idbGetAll('ordenes')).filter(o => o.estado === 'COMPLETADA' || o.estado === 'PENDIENTE');
+  }
+  if (ordenes.length === 0) {
+    cont.innerHTML = '<p style="text-align:center;color:var(--texto-suave);">Todavía no tienes órdenes trabajadas.</p>';
+    return;
+  }
+  cont.innerHTML = ordenes.map(o => `
+    <div class="ot-item">
+      <div class="titulo">${o.numero} · ${o.titulo}</div>
+      <div class="meta">${o.cliente_nombre} — ${o.sector}</div>
+      <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;">
+        <span class="badge">${o.estado.replace('_',' ')}</span>
+        <span class="meta">${new Date(o.actualizado_en).toLocaleString('es-GT')}</span>
+      </div>
+      ${o.motivo_pendiente ? `<p class="meta" style="color:#b45309;">Motivo: ${o.motivo_pendiente}</p>` : ''}
+    </div>
+  `).join('');
+  cont.querySelectorAll('.ot-item').forEach((el, i) => el.addEventListener('click', () => abrirDetalle(ordenes[i].id)));
+}
+
+async function renderMiInventario() {
+  mostrarPantalla('pantalla-mi-inventario');
+  const cont = document.getElementById('mi-inventario-contenido');
+  cont.innerHTML = '<p class="meta">Cargando...</p>';
+  let items = [];
+  try {
+    items = await apiFetch('/api/inventario/mio');
+    await idbPut('mi_inventario_cache', { clave: 'actual', items });
+  } catch {
+    const cache = await idbGet('mi_inventario_cache', 'actual');
+    items = cache ? cache.items : [];
+  }
+  if (items.length === 0) {
+    cont.innerHTML = '<p style="text-align:center;color:var(--texto-suave);">Aún no tienes material asignado. Pídele al administrador que te cargue tu mini-inventario.</p>';
+    return;
+  }
+  cont.innerHTML = items.map(it => `
+    <div class="ot-item">
+      <div class="titulo">${it.nombre}</div>
+      <div class="meta">${it.codigo} · ${it.categoria || ''}</div>
+      <div style="margin-top:6px;display:flex;justify-content:space-between;">
+        <span class="meta">Asignado histórico: ${it.cantidad_asignada} ${it.unidad}</span>
+        <span class="badge">${it.cantidad_actual} ${it.unidad} en mano</span>
+      </div>
+    </div>
+  `).join('');
+}
 
 /* ---------------- Dashboard ---------------- */
 async function cargarDashboard() {
@@ -200,8 +262,9 @@ const ACCION_LABEL = {
   EN_SITIO: 'Iniciar checklist', EN_EJECUCION: 'Marcar listo para cierre',
   PENDIENTE_CIERRE: 'Ir a firma del cliente'
 };
-// Estados desde los que se puede dejar la orden pendiente por cualquier razón
-const PUEDE_DEJAR_PENDIENTE = ['EN_CAMINO', 'EN_SITIO', 'EN_EJECUCION', 'PENDIENTE_CIERRE'];
+// Desde cuál estado se puede reanudar cuando la orden estaba en PENDIENTE.
+// Se guarda al marcar pendiente para saber a dónde volver.
+const ESTADOS_CON_EXCEPCION = ['EN_CAMINO', 'EN_SITIO', 'EN_EJECUCION', 'PENDIENTE_CIERRE'];
 
 async function abrirDetalle(ot_id) {
   estadoApp.otActual = ot_id;
@@ -223,8 +286,7 @@ function renderDetalle(detalle) {
   document.getElementById('detalle-titulo').textContent = o.numero;
   const cont = document.getElementById('detalle-contenido');
   const accionTexto = ACCION_LABEL[o.estado];
-  const puedeDejarPendiente = PUEDE_DEJAR_PENDIENTE.includes(o.estado);
-  const estaPendiente = o.estado === 'PENDIENTE';
+  const enPendiente = o.estado === 'PENDIENTE';
   cont.innerHTML = `
     <div class="card">
       <div class="titulo" style="font-size:16px;font-weight:700;">${o.titulo}</div>
@@ -232,7 +294,7 @@ function renderDetalle(detalle) {
       <p class="meta">${o.direccion || ''}</p>
       <p class="meta">${o.tipo_servicio} — ${o.sector}</p>
       <p class="meta">Estado actual: <b>${o.estado.replace('_',' ')}</b></p>
-      ${estaPendiente && o.motivo_pendiente ? `<p class="meta">Motivo: ${o.motivo_pendiente}</p>` : ''}
+      ${enPendiente && o.motivo_pendiente ? `<p class="meta" style="color:#b45309;">Motivo pendiente: ${o.motivo_pendiente}</p>` : ''}
     </div>
     <div class="seccion-titulo">Flujo de trabajo</div>
     <button class="btn secundario" data-ir="pantalla-checklist">📋 Checklist técnico</button>
@@ -240,10 +302,16 @@ function renderDetalle(detalle) {
     <button class="btn secundario" data-ir="pantalla-calidad" style="margin-top:8px;">💧 Calidad de agua</button>
     <button class="btn secundario" data-ir="pantalla-inventario" style="margin-top:8px;">📦 Materiales usados</button>
     <button class="btn secundario" data-ir="pantalla-timeline" style="margin-top:8px;">🕘 Línea de tiempo</button>
-    ${estaPendiente
-      ? `<button class="btn" id="btn-retomar-orden" style="margin-top:16px;">Retomar orden</button>`
-      : accionTexto ? `<button class="btn" id="btn-avanzar-estado" style="margin-top:16px;">${accionTexto}</button>` : ''}
-    ${puedeDejarPendiente ? `<button class="btn secundario" id="btn-dejar-pendiente" style="margin-top:8px;">Dejar orden pendiente</button>` : ''}
+    ${accionTexto ? `<button class="btn" id="btn-avanzar-estado" style="margin-top:16px;">${accionTexto}</button>` : ''}
+    ${enPendiente ? `
+      <div class="seccion-titulo">Reanudar trabajo</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+        <button class="btn secundario" data-reanudar="EN_CAMINO">En camino</button>
+        <button class="btn secundario" data-reanudar="EN_SITIO">En sitio</button>
+        <button class="btn secundario" data-reanudar="EN_EJECUCION">Ejecución</button>
+      </div>` : ''}
+    ${!enPendiente && ESTADOS_CON_EXCEPCION.includes(o.estado) ? `
+      <button class="btn secundario" id="btn-marcar-pendiente" style="margin-top:8px;color:#b45309;border-color:#b45309;">⚠️ Marcar pendiente</button>` : ''}
     <div id="detalle-error" class="error-msg oculto" style="margin-top:12px;"></div>
   `;
   cont.querySelectorAll('[data-ir]').forEach(btn => {
@@ -259,51 +327,65 @@ function renderDetalle(detalle) {
   });
   const btnAvanzar = document.getElementById('btn-avanzar-estado');
   if (btnAvanzar) btnAvanzar.addEventListener('click', () => avanzarEstado(o));
-  const btnPendiente = document.getElementById('btn-dejar-pendiente');
-  if (btnPendiente) btnPendiente.addEventListener('click', () => dejarPendiente(o));
-  const btnRetomar = document.getElementById('btn-retomar-orden');
-  if (btnRetomar) btnRetomar.addEventListener('click', () => retomarOrden(o));
+  const btnPendiente = document.getElementById('btn-marcar-pendiente');
+  if (btnPendiente) btnPendiente.addEventListener('click', () => marcarPendiente(o));
+  cont.querySelectorAll('[data-reanudar]').forEach(btn => {
+    btn.addEventListener('click', () => cambiarEstadoManual(o, btn.dataset.reanudar));
+  });
 }
 
-async function cambiarEstadoOrden(o, estado_nuevo, motivo) {
+async function marcarPendiente(o) {
+  const motivo = window.prompt('¿Por qué queda pendiente esta orden? (ej. cliente ausente, falta de material, acceso denegado)');
+  if (!motivo || !motivo.trim()) return;
+  await cambiarEstadoManual(o, 'PENDIENTE', motivo.trim());
+}
+
+async function cambiarEstadoManual(o, estado_nuevo, motivo_pendiente) {
   const errBox = document.getElementById('detalle-error');
   errBox.classList.add('oculto');
+  const body = { estado_nuevo };
+  if (motivo_pendiente) body.motivo_pendiente = motivo_pendiente;
   try {
-    await apiFetch(`/api/ordenes/${o.id}/estado`, {
-      method: 'PATCH', body: JSON.stringify({ estado_nuevo, motivo })
-    });
+    await apiFetch(`/api/ordenes/${o.id}/estado`, { method: 'PATCH', body: JSON.stringify(body) });
   } catch (err) {
     if (err.status && err.status !== 0) {
       errBox.textContent = err.detalle?.error || err.message;
       errBox.classList.remove('oculto');
-      return false;
+      return;
     }
-    await encolarAccion('estado', o.id, { estado_nuevo, motivo });
+    await encolarAccion('estado', o.id, body);
   }
   o.estado = estado_nuevo;
-  if (estado_nuevo === 'PENDIENTE') o.motivo_pendiente = motivo;
+  o.motivo_pendiente = estado_nuevo === 'PENDIENTE' ? motivo_pendiente : null;
   estadoApp.detalleActual.orden = o;
   await idbPut('detalle_ot', { ot_id: o.id, ...estadoApp.detalleActual });
   renderDetalle(estadoApp.detalleActual);
-  return true;
-}
-
-async function dejarPendiente(o) {
-  const motivo = window.prompt('¿Por qué se deja pendiente esta orden? (el cliente y Operaciones verán este motivo)');
-  if (!motivo) return; // cancelado, no se envía nada
-  await cambiarEstadoOrden(o, 'PENDIENTE', motivo);
-}
-
-async function retomarOrden(o) {
-  // Se retoma en el paso de ejecución; si el técnico ya había hecho el checklist antes, sigue disponible.
-  await cambiarEstadoOrden(o, 'EN_EJECUCION', null);
 }
 
 async function avanzarEstado(o) {
   const siguiente = SIGUIENTE_ESTADO[o.estado];
   if (!siguiente) return;
   if (siguiente === 'COMPLETADA') { mostrarPantalla('pantalla-firma'); return; }
-  await cambiarEstadoOrden(o, siguiente, null);
+
+  const errBox = document.getElementById('detalle-error');
+  errBox.classList.add('oculto');
+  try {
+    // Intenta online primero para validar reglas de negocio (ítems obligatorios, fotos, etc.)
+    await apiFetch(`/api/ordenes/${o.id}/estado`, { method: 'PATCH', body: JSON.stringify({ estado_nuevo: siguiente }) });
+  } catch (err) {
+    if (err.status && err.status !== 0) {
+      // El servidor respondió con un rechazo de regla de negocio (409) — sí bloquea, es una validación real
+      errBox.textContent = err.detalle?.error || err.message;
+      errBox.classList.remove('oculto');
+      return;
+    }
+    // Sin señal: se encola offline y se refleja el cambio localmente, sin bloquear al técnico
+    await encolarAccion('estado', o.id, { estado_nuevo: siguiente });
+  }
+  o.estado = siguiente;
+  estadoApp.detalleActual.orden.estado = siguiente;
+  await idbPut('detalle_ot', { ot_id: o.id, ...estadoApp.detalleActual });
+  renderDetalle(estadoApp.detalleActual);
 }
 
 /* ---------------- Checklist ---------------- */
@@ -577,78 +659,19 @@ async function actualizarBadgeSync() {
 window.addEventListener('online', () => { actualizarBadgeSync(); intentarSincronizar(); });
 window.addEventListener('offline', actualizarBadgeSync);
 
-/* ---------------- Historial (completadas / pendientes) ---------------- */
-document.getElementById('btn-ver-historial').addEventListener('click', async () => {
-  const cont = document.getElementById('historial-contenido');
-  cont.innerHTML = '<p class="meta">Cargando...</p>';
-  mostrarPantalla('pantalla-historial');
-  try {
-    const ordenes = await apiFetch(`/api/ordenes/historial?tecnico_id=${estadoApp.tecnico.id}`);
-    if (ordenes.length === 0) {
-      cont.innerHTML = '<p class="meta">Aún no tienes órdenes completadas o pendientes.</p>';
-      return;
-    }
-    cont.innerHTML = ordenes.map(o => `
-      <div class="ot-item">
-        <div class="titulo">${o.numero} · ${o.titulo}</div>
-        <div class="meta">${o.cliente_nombre}</div>
-        <div class="meta">${o.estado === 'COMPLETADA' ? 'Completada' : 'Pendiente: ' + (o.motivo_pendiente || '')}</div>
-      </div>`).join('');
-  } catch (err) {
-    cont.innerHTML = `<p class="error-msg">${err.message}</p>`;
-  }
-});
-
-/* ---------------- Marca configurable (sin nombre fijo en el código) ---------------- */
-async function cargarBranding() {
-  try {
-    const config = await fetch('/api/config').then(r => r.json());
-    document.getElementById('login-titulo').textContent = config.nombre_app;
-    document.title = config.nombre_app;
-  } catch { /* si falla, se queda el texto genérico por defecto */ }
-}
-
-/* ---------------- Notificaciones push (mientras la sesión siga activa) ---------------- */
-function base64UrlAUint8Array(base64Url) {
-  const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);
-  const base64 = (base64Url + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(base64);
-  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
-}
-
-async function suscribirNotificaciones() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-  try {
-    const { publicKey, habilitado } = await fetch('/api/push/vapid-public-key').then(r => r.json());
-    if (!habilitado || !publicKey) return; // el servidor aún no tiene VAPID configurado
-    const permiso = await Notification.requestPermission();
-    if (permiso !== 'granted') return;
-    const registro = await navigator.serviceWorker.ready;
-    let suscripcion = await registro.pushManager.getSubscription();
-    if (!suscripcion) {
-      suscripcion = await registro.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: base64UrlAUint8Array(publicKey)
-      });
-    }
-    await apiFetch('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: suscripcion }) });
-  } catch (err) {
-    console.warn('No se pudo activar notificaciones push:', err.message);
-  }
-}
-
 /* ---------------- Arranque de la app ---------------- */
 async function iniciar() {
   db = await abrirDB();
   iniciarLienzoFirma();
-  cargarBranding();
   const sesion = await idbGet('sesion', 'auth');
   if (sesion) {
     estadoApp.token = sesion.token;
     estadoApp.tecnico = sesion.tecnico;
     await cargarDashboard();
     mostrarPantalla('pantalla-dashboard');
-    suscribirNotificaciones();
+    if (typeof activarNotificacionesPush === 'function') {
+      activarNotificacionesPush('/api/push/subscribe', sesion.token);
+    }
   }
   actualizarBadgeSync();
   if ('serviceWorker' in navigator) {

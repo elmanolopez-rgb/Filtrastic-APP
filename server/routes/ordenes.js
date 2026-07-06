@@ -2,28 +2,26 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const push = require('../push');
+const { enviarSMS } = require('../lib/sms');
+const { notificarSupervisores } = require('../lib/notificar');
 
-// Tramo normal: ASIGNADA -> COMPLETADA.
-// Excepción: desde EN_CAMINO, EN_SITIO o EN_EJECUCION el técnico puede dejar
-// la orden en PENDIENTE por cualquier razón, y retomarla después.
+// La app del técnico opera sobre el tramo activo: ASIGNADA -> COMPLETADA,
+// más la excepción PENDIENTE (no se pudo completar, por cualquier razón),
+// que se puede declarar desde cualquier punto ya iniciado y reanudar después.
 const TRANSICIONES_VALIDAS = {
   ASIGNADA: ['EN_CAMINO'],
   EN_CAMINO: ['EN_SITIO', 'PENDIENTE'],
   EN_SITIO: ['EN_EJECUCION', 'PENDIENTE'],
   EN_EJECUCION: ['PENDIENTE_CIERRE', 'PENDIENTE'],
   PENDIENTE_CIERRE: ['COMPLETADA', 'PENDIENTE'],
-  PENDIENTE: ['EN_CAMINO', 'EN_SITIO', 'EN_EJECUCION'], // se retoma desde donde se dejó
+  PENDIENTE: ['EN_CAMINO', 'EN_SITIO', 'EN_EJECUCION'], // reanudar desde donde se dejó
   COMPLETADA: []
 };
 
-// Columna de marca de tiempo que se actualiza al entrar a cada estado (si aplica)
-const COLUMNA_HORA = {
-  EN_CAMINO: 'hora_en_camino',
-  EN_SITIO: 'hora_en_sitio',
-  EN_EJECUCION: 'hora_inicio_ejecucion',
-  PENDIENTE: 'hora_pendiente',
-  COMPLETADA: 'hora_cierre'
+// Mensajes automáticos al cliente al marcar en camino / llegada
+const MENSAJES_CLIENTE = {
+  EN_CAMINO: (ot) => `Filtrastic: tu técnico va en camino para tu servicio "${ot.titulo}" (orden ${ot.numero}). Te avisamos cuando llegue.`,
+  EN_SITIO: (ot) => `Filtrastic: tu técnico llegó y ya está iniciando el servicio "${ot.titulo}" (orden ${ot.numero}).`
 };
 
 async function registrarEvento(client, ot_id, titulo, descripcion) {
@@ -33,54 +31,27 @@ async function registrarEvento(client, ot_id, titulo, descripcion) {
   );
 }
 
-// Notifica a TODOS los administradores/supervisores activos (cualquiera de
-// los roles de Operaciones) cuando una orden se cierra o queda pendiente.
-async function notificarSupervisores(tipo, mensaje, ot_id) {
-  try {
-    const { rows } = await db.query('SELECT id FROM supervisor WHERE activo = true');
-    await Promise.all(rows.map(s => push.notificar('supervisor', s.id, tipo, mensaje, ot_id)));
-  } catch (err) {
-    console.warn('No se pudo notificar a supervisores:', err.message);
-  }
-}
-
-// GET /api/ordenes?tecnico_id=  -> lista de OT activas asignadas al técnico (para el dashboard de hoy)
+// GET /api/ordenes?tecnico_id=&historial=1
+// Sin historial=1: solo lo activo (para la pantalla principal del técnico).
+// Con historial=1: incluye COMPLETADA (para la pestaña de órdenes trabajadas).
 router.get('/', async (req, res) => {
-  const { tecnico_id } = req.query;
+  const { tecnico_id, historial } = req.query;
   if (!tecnico_id) return res.status(400).json({ error: 'tecnico_id es requerido.' });
   try {
+    const filtroEstado = historial ? '' : `AND estado != 'COMPLETADA'`;
     const { rows } = await db.query(
       `SELECT id, numero, titulo, tipo_servicio, sector, cliente_nombre, direccion,
-              lat, lng, programado_para, duracion_estimada_min, prioridad, estado, motivo_pendiente
+              lat, lng, programado_para, duracion_estimada_min, prioridad, estado,
+              motivo_pendiente, actualizado_en
        FROM orden_trabajo
-       WHERE tecnico_id = $1 AND estado NOT IN ('COMPLETADA')
-       ORDER BY programado_para ASC NULLS LAST`,
+       WHERE tecnico_id = $1 ${filtroEstado}
+       ORDER BY ${historial ? 'actualizado_en DESC' : 'programado_para ASC NULLS LAST'}`,
       [tecnico_id]
     );
     res.json(rows);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al obtener órdenes.' });
-  }
-});
-
-// GET /api/ordenes/historial?tecnico_id=  -> órdenes completadas o pendientes, quedan visibles para el técnico
-router.get('/historial', async (req, res) => {
-  const { tecnico_id } = req.query;
-  if (!tecnico_id) return res.status(400).json({ error: 'tecnico_id es requerido.' });
-  try {
-    const { rows } = await db.query(
-      `SELECT id, numero, titulo, cliente_nombre, estado, motivo_pendiente, hora_cierre, hora_pendiente, actualizado_en
-       FROM orden_trabajo
-       WHERE tecnico_id = $1 AND estado IN ('COMPLETADA', 'PENDIENTE')
-       ORDER BY actualizado_en DESC
-       LIMIT 100`,
-      [tecnico_id]
-    );
-    res.json(rows);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Error al obtener el historial de órdenes.' });
   }
 });
 
@@ -121,22 +92,30 @@ router.get('/:id', async (req, res) => {
 });
 
 // PATCH /api/ordenes/:id/estado -> transición de estado (valida salto permitido)
-// body: { estado_nuevo, motivo }  — motivo es obligatorio solo para pasar a PENDIENTE
+// body: { estado_nuevo, motivo_pendiente? }  (motivo_pendiente obligatorio si estado_nuevo === 'PENDIENTE')
 router.patch('/:id/estado', async (req, res) => {
   const { id } = req.params;
-  const { estado_nuevo, motivo } = req.body || {};
+  const { estado_nuevo, motivo_pendiente } = req.body || {};
   if (!estado_nuevo) return res.status(400).json({ error: 'estado_nuevo es requerido.' });
+  if (estado_nuevo === 'PENDIENTE' && !motivo_pendiente) {
+    return res.status(400).json({ error: 'motivo_pendiente es requerido para marcar la orden como pendiente.' });
+  }
 
   const client = await db.getClient();
+  let otParaAvisos = null;
   try {
     await client.query('BEGIN');
-    const { rows } = await client.query('SELECT * FROM orden_trabajo WHERE id = $1 FOR UPDATE', [id]);
+    const { rows } = await client.query(
+      `SELECT ot.*, t.nombre AS tecnico_nombre FROM orden_trabajo ot
+       LEFT JOIN tecnico t ON t.id = ot.tecnico_id WHERE ot.id = $1 FOR UPDATE OF ot`,
+      [id]
+    );
     if (rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Orden no encontrada.' });
     }
-    const orden = rows[0];
-    const estadoActual = orden.estado;
+    const ot = rows[0];
+    const estadoActual = ot.estado;
     const permitidos = TRANSICIONES_VALIDAS[estadoActual] || [];
     if (!permitidos.includes(estado_nuevo)) {
       await client.query('ROLLBACK');
@@ -144,12 +123,6 @@ router.patch('/:id/estado', async (req, res) => {
         error: `Transición no permitida de ${estadoActual} a ${estado_nuevo}.`,
         permitidos
       });
-    }
-
-    // Excepción PENDIENTE: requiere motivo, disponible desde cualquier punto del flujo activo
-    if (estado_nuevo === 'PENDIENTE' && !motivo) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Debes indicar el motivo para dejar la orden pendiente.' });
     }
 
     // Regla de negocio: no pasar a PENDIENTE_CIERRE si falta algún ítem obligatorio del checklist
@@ -187,43 +160,50 @@ router.patch('/:id/estado', async (req, res) => {
       }
     }
 
-    const columnaHora = COLUMNA_HORA[estado_nuevo];
-    const motivoFinal = estado_nuevo === 'PENDIENTE' ? motivo : orden.motivo_pendiente;
-
     await client.query(
       `UPDATE orden_trabajo
-       SET estado = $1, motivo_pendiente = $2, actualizado_en = now()
-           ${columnaHora ? `, ${columnaHora} = now()` : ''}
+       SET estado = $1, actualizado_en = now(),
+           motivo_pendiente = $2
        WHERE id = $3`,
-      [estado_nuevo, motivoFinal, id]
+      [estado_nuevo, estado_nuevo === 'PENDIENTE' ? motivo_pendiente : null, id]
     );
-    await registrarEvento(
-      client, id, `Cambio de estado: ${estadoActual} → ${estado_nuevo}`,
-      estado_nuevo === 'PENDIENTE' ? `Motivo: ${motivo}` : null
-    );
+    const descripcionEvento = estado_nuevo === 'PENDIENTE' ? `Motivo: ${motivo_pendiente}` : null;
+    await registrarEvento(client, id, `Cambio de estado: ${estadoActual} → ${estado_nuevo}`, descripcionEvento);
 
     await client.query('COMMIT');
-
-    // Notificaciones en tiempo real: al completar o dejar pendiente, aviso a
-    // Operaciones y confirmación al propio técnico. Al ser asignada ya se
-    // notifica desde /api/admin/ordenes (POST).
-    if (estado_nuevo === 'COMPLETADA') {
-      notificarSupervisores('ORDEN_COMPLETADA', `La orden ${orden.numero} fue completada.`, id);
-      push.notificar('tecnico', orden.tecnico_id, 'ORDEN_COMPLETADA', `Completaste la orden ${orden.numero}.`, id)
-        .catch(() => {});
-    } else if (estado_nuevo === 'PENDIENTE') {
-      notificarSupervisores('ORDEN_PENDIENTE', `La orden ${orden.numero} quedó pendiente: ${motivo}`, id);
-      push.notificar('tecnico', orden.tecnico_id, 'ORDEN_PENDIENTE', `Marcaste la orden ${orden.numero} como pendiente.`, id)
-        .catch(() => {});
-    }
-
+    otParaAvisos = { ...ot, estado: estado_nuevo };
     res.json({ ok: true, estado: estado_nuevo });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error(err);
     res.status(500).json({ error: 'Error al actualizar el estado de la orden.' });
+    return;
   } finally {
     client.release();
+  }
+
+  // Efectos secundarios (SMS al cliente, notificaciones internas) fuera de la
+  // transacción — si fallan, no deben revertir el cambio de estado ya guardado.
+  try {
+    if (MENSAJES_CLIENTE[estado_nuevo] && otParaAvisos.cliente_telefono) {
+      await enviarSMS(otParaAvisos.cliente_telefono, MENSAJES_CLIENTE[estado_nuevo](otParaAvisos));
+    }
+    if (estado_nuevo === 'COMPLETADA') {
+      await notificarSupervisores({
+        titulo: 'Orden completada',
+        cuerpo: `${otParaAvisos.tecnico_nombre || 'Un técnico'} completó la orden ${otParaAvisos.numero} — ${otParaAvisos.cliente_nombre}.`,
+        ot_id: otParaAvisos.id
+      });
+    }
+    if (estado_nuevo === 'PENDIENTE') {
+      await notificarSupervisores({
+        titulo: 'Orden marcada como pendiente',
+        cuerpo: `${otParaAvisos.tecnico_nombre || 'Un técnico'} dejó pendiente la orden ${otParaAvisos.numero} (${otParaAvisos.cliente_nombre}). Motivo: ${motivo_pendiente}`,
+        ot_id: otParaAvisos.id
+      });
+    }
+  } catch (err) {
+    console.error('[ordenes] error en efectos secundarios (SMS/notificación):', err.message);
   }
 });
 

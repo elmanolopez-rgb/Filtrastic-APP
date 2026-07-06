@@ -1,6 +1,6 @@
 {
-  "name": "App de Técnicos de Campo",
-  "short_name": "App Técnico",
+  "name": "App Técnico",
+  "short_name": "Técnico",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f4f6f8",

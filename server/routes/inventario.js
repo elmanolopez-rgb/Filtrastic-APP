@@ -1,9 +1,11 @@
-// Consumo de materiales por OT — descuenta stock_actual y genera alerta si queda bajo mínimo
+// Catálogo global + consumo de materiales por OT (descuenta stock_actual del
+// almacén y, si el técnico trae ese material en su mini-inventario, también
+// se descuenta de ahí) + vista del mini-inventario propio del técnico.
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
 
-// GET /api/inventario -> catálogo (para que el técnico elija materiales en pantalla)
+// GET /api/inventario -> catálogo completo (para que el técnico elija materiales en pantalla)
 router.get('/', async (req, res) => {
   try {
     const { rows } = await db.query('SELECT * FROM inventario_item ORDER BY categoria, nombre');
@@ -11,6 +13,24 @@ router.get('/', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al obtener el inventario.' });
+  }
+});
+
+// GET /api/inventario/mio -> mini-inventario del técnico autenticado (lo que trae consigo)
+router.get('/mio', async (req, res) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT ti.item_id, ti.cantidad_asignada, ti.cantidad_actual, ti.actualizado_en,
+              ii.codigo, ii.nombre, ii.unidad, ii.categoria
+       FROM tecnico_inventario ti JOIN inventario_item ii ON ii.id = ti.item_id
+       WHERE ti.tecnico_id = $1
+       ORDER BY ii.categoria, ii.nombre`,
+      [req.tecnico.id]
+    );
+    res.json(rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al obtener tu mini-inventario.' });
   }
 });
 
@@ -57,6 +77,15 @@ router.post('/consumo', async (req, res) => {
         [item_id, actualizado.stock_actual, actualizado.stock_minimo]
       );
     }
+
+    // Si el técnico trae este material en su mini-inventario, se le descuenta ahí también.
+    await client.query(
+      `UPDATE tecnico_inventario ti SET cantidad_actual = GREATEST(cantidad_actual - $1, 0), actualizado_en = now()
+       FROM orden_trabajo ot
+       WHERE ot.id = $2 AND ti.tecnico_id = ot.tecnico_id AND ti.item_id = $3`,
+      [cantidad, ot_id, item_id]
+    );
+
     await client.query('COMMIT');
     res.status(201).json({ consumo: consumo.rows[0], stock_actual: actualizado.stock_actual });
   } catch (err) {
